@@ -2,7 +2,7 @@ import { Box3, Vector3 } from 'three';
 import { describe, expect, it } from 'vitest';
 import type { ArenaId } from '@/contracts';
 import { MujocoDirectEngine } from '../MujocoDirectCore';
-import { loadRealSceneRequest, makeIdleStep } from './physicsFixture';
+import { loadRealSceneRequest, makeIdleStep, withTestStep } from './physicsFixture';
 import { makeVisualProbe } from './tunnelVisualProbe';
 
 const three = 'rmul2027_3v3';
@@ -64,12 +64,11 @@ async function drive(run: Run) {
       const turn = run.action === 'weave' && active
         ? (Math.floor(Math.max(0, elapsed) / 0.24) % 2 ? -90 : 90)
         : 0;
-      state = engine.step({
-        ...idle,
+      state = engine.step(withTestStep(idle, {
         moveForward: active && run.action === 'stop' ? 0 : active && run.action === 'reverse' ? -1 : 1,
         gimbalWorldYawRad: yaw + ((run.headingOffset ?? 0) + turn) * rad,
         wantFold: run.fold === 'hold' || (run.fold === 'release' && state.position.x < 2.12),
-      })!;
+      }))!;
       if (!active) beforeAction = state;
       const { orientation, linearVelocity, position } = state;
       const tilt = 2 * Math.asin(Math.min(1, Math.hypot(orientation.x, orientation.y))) / rad;

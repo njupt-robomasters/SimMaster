@@ -5,7 +5,7 @@ import { vec3 } from '../../math3d';
 import { KinematicFallbackWorld } from '../KinematicFallbackWorld';
 import { MujocoDirectEngine } from '../MujocoDirectCore';
 import type { ContactGuardState, RobotModelBindings } from '../mujocoWorkerTypes';
-import { loadManifest, loadRealSceneRequest, makeStep } from './physicsFixture';
+import { loadManifest, loadRealSceneRequest, makeStep, withTestStep } from './physicsFixture';
 
 interface PhysicsProbe {
   mujoco: MainModule;
@@ -46,7 +46,7 @@ describe('wheel support and angular momentum', () => {
       for (let i = 0; i < 600; i++) engine.step({ ...drive, spinDirection });
       expect(guard.isGrounded).toBe(true);
       expect(guard.wheelLoadN).toBeGreaterThan(b.totalMassKg * 7);
-      const launch = engine.step({ ...drive, jump: true, spinDirection: 1 })!;
+      const launch = engine.step(withTestStep(drive, { jump: true, jumpJustPressed: true, spinDirection: 1 }))!;
       expect(launch.isGrounded).toBe(false);
       const initial = momentum(probe);
       if (spinDirection) expect(launch.angularVelocity.z * spinDirection).toBeGreaterThan(11);
@@ -182,7 +182,7 @@ describe('wheel support and angular momentum', () => {
       expect(unweighted.isGrounded).toBe(false);
       expect(guard.wallNormals.length).toBeGreaterThan(0);
       expect(Math.hypot(...data.xfrc_applied.slice(b.baseBodyId * 6, b.baseBodyId * 6 + 6))).toBe(0);
-      const jump = engine.step({ ...drive, jump: true })!;
+      const jump = engine.step(withTestStep(drive, { jump: true, jumpJustPressed: true }))!;
       expect(jump.linearVelocity.z).toBeGreaterThan(2);
     } finally {
       engine.dispose();

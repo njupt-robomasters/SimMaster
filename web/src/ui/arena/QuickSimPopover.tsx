@@ -177,7 +177,7 @@ function DesktopRobotPopover({
   const { controlSource, capabilities, handleWakeup, handleDownload } = mode;
   const profile = useRobotProfile(controlSource, profileIdOverride);
   const { activeRobot, selectedProfileId, selectedRobotId, isLoggedInRobot } = profile;
-  const capture = useKeyCapture();
+  const capture = useKeyCapture(activeRobot);
   const sensors = useSensorBridge(controlSource === 'mcu' && capabilities.canBridgeWslSensors);
 
   return (

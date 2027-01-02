@@ -3,7 +3,6 @@ import {
   DEFAULT_KEY_BINDINGS,
   NATIVE_KEY_BINDINGS,
   type CameraMode,
-  type LegStance,
   type PlayerActionKind,
 } from '@/contracts';
 import {
@@ -15,92 +14,122 @@ import {
   ViewportPointerButtonState,
   type MouseButtonState,
 } from '@/input';
+import { getBuiltinRobotControllerActions } from '@/sim/physics/controllerRuntime';
 
-describe('InputAdapter — Native Keybinds, Driving Mode Gate, Sensitivity & Pointer Capture', () => {
-  it('handles native driving keybinds: WASD, Shift CCW / Ctrl CW spin, E jump/fold, Q unfold, Z/X/C stances', () => {
-    const stances: LegStance[] = [];
-    const folds: boolean[] = [];
-    const adapter = new InputAdapter({
-      callbacks: {
-        onLegStanceChange: (s) => stances.push(s),
-        onFoldChange: (f) => folds.push(f),
-      },
+describe('InputAdapter — Dynamic Robot Actions, Universal Keybinds, Driving Mode Gate, Sensitivity & Pointer Capture', () => {
+  it('handles universal WASD/SpinTop + dynamic script-exported robot actions and clears old actions on vehicle switch', () => {
+    const adapter = new InputAdapter();
+    const wheelActions = getBuiltinRobotControllerActions('wheel_leg');
+    const sentryActions = getBuiltinRobotControllerActions('tunnel_sentry');
+    expect(wheelActions.map((a) => a.id)).toEqual(['jump', 'leg_low', 'leg_mid', 'leg_high']);
+    expect(sentryActions.map((a) => a.id)).toEqual(['fold', 'unfold']);
+
+    // Equip wheel_leg dynamic actions: initial radio stance is leg_low
+    adapter.setRobotActions('wheel_leg', wheelActions);
+    expect(adapter.getRobotActionState()).toEqual({
+      jump: false,
+      leg_low: true,
+      leg_mid: false,
+      leg_high: false,
     });
 
-    // W + D + Shift (Spin CCW = +1) + E (Jump & Fold latch)
+    // W + D + Shift (Spin CCW = +1) + E (jump) + C (leg_high)
     adapter.injectKeyDown('KeyW', 0);
     adapter.injectKeyDown('KeyD', 0);
     adapter.injectKeyDown('ShiftLeft', 0);
     adapter.injectKeyDown('KeyE', 0);
+    adapter.injectKeyDown('KeyC', 0);
 
     const frameCcw = adapter.poll(1 / 60, 16);
     expect(frameCcw.moveForward).toBe(1);
     expect(frameCcw.moveRight).toBe(1);
     expect(frameCcw.spinTop).toBe(true);
     expect(frameCcw.spinDirection).toBe(1);
-    expect(frameCcw.jump).toBe(true);
-    expect(frameCcw.wantFold).toBe(true);
-    expect(frameCcw.crouchOrFold).toBe(true);
+    expect(frameCcw.robotActions).toEqual({
+      jump: true,
+      leg_low: false,
+      leg_mid: false,
+      leg_high: true,
+    });
+    expect(frameCcw.robotActionTriggers).toEqual(['jump', 'leg_high']);
     expect(frameCcw.freeFlyUp).toBe(0);
-    expect(folds).toEqual([true]);
 
-    // Release Shift & E, press Ctrl (Spin CW = -1) & Q (Unfold) & Z/X/C stances
+    // Release E & Shift, press Ctrl (Spin CW = -1) & Z (leg_low)
     adapter.injectKeyUp('ShiftLeft');
     adapter.injectKeyUp('KeyE');
+    adapter.injectKeyUp('KeyC');
     adapter.injectKeyDown('ControlLeft', 20);
-    adapter.injectKeyDown('KeyQ', 20);
     adapter.injectKeyDown('KeyZ', 20);
 
     const frameCw = adapter.poll(1 / 60, 32);
     expect(frameCw.spinTop).toBe(true);
     expect(frameCw.spinDirection).toBe(-1);
-    expect(frameCw.wantFold).toBe(false);
-    expect(frameCw.legStance).toBe('low');
+    expect(frameCw.robotActions).toEqual({
+      jump: false,
+      leg_low: true,
+      leg_mid: false,
+      leg_high: false,
+    });
+    expect(frameCw.robotActionTriggers).toEqual(['leg_low']);
 
-    adapter.injectKeyDown('KeyC', 40);
-    const frameHigh = adapter.poll(1 / 60, 48);
-    expect(frameHigh.legStance).toBe('high');
-    expect(stances).toEqual(['low', 'high']);
-    expect(folds).toEqual([true, false]);
+    // Switch to tunnel_sentry: old wheel_leg actions are completely cleared!
+    adapter.setRobotActions('tunnel_sentry', sentryActions);
+    expect(adapter.getRobotActionState()).toEqual({ fold: false, unfold: true });
+
+    adapter.injectKeyDown('KeyE', 40);
+    const foldFrame = adapter.poll(1 / 60, 48);
+    expect(foldFrame.robotActions).toEqual({ fold: true, unfold: false });
+    expect(foldFrame.robotActionTriggers).toEqual(['fold']);
+    adapter.injectKeyUp('KeyE');
+
+    adapter.injectKeyDown('KeyQ', 60);
+    const unfoldFrame = adapter.poll(1 / 60, 68);
+    expect(unfoldFrame.robotActions).toEqual({ fold: false, unfold: true });
+    expect(unfoldFrame.robotActionTriggers).toEqual(['unfold']);
+
+    // Switching to a body-only robot (actions = []) clears all previous actions
+    adapter.setRobotActions('custom_body', []);
+    expect(adapter.getRobotActionState()).toEqual({});
 
     adapter.injectKeyUp('KeyW');
     adapter.injectKeyUp('KeyD');
     adapter.injectKeyUp('ControlLeft');
     adapter.injectKeyUp('KeyQ');
     adapter.injectKeyUp('KeyZ');
-    adapter.injectKeyUp('KeyC');
 
-    const idle = adapter.poll(1 / 60, 64);
+    const idle = adapter.poll(1 / 60, 80);
     expect(idle.moveForward).toBe(0);
     expect(idle.spinTop).toBe(false);
     expect(idle.spinDirection).toBe(0);
-    expect(idle.jump).toBe(false);
+    expect(idle.robotActions).toEqual({});
   });
 
-  it('honors Space rebind for Jump, custom spinTop rebind, and keyboard superCap -> boostCap', () => {
+  it('honors per-profile dynamic action key overrides, custom spinTop rebind, and keyboard superCap -> boostCap', () => {
     expect(DEFAULT_KEY_BINDINGS.jump).toBe('KeyE');
     expect(DEFAULT_KEY_BINDINGS.spinTop).toBe('ShiftLeft');
 
-    // Rebinding Jump to Space must fire jump + jumpJustPressed (and NOT revert to KeyE)
     const adapter = new InputAdapter({
-      robotCapabilities: { canJump: true, hasFold: false, hasLegs: true },
       keyBindings: {
-        jump: 'Space',
         spinTop: 'KeyQ',
         superCap: 'KeyV',
       },
     });
+    adapter.setRobotActions('wheel_leg', getBuiltinRobotControllerActions('wheel_leg'), {
+      jump: 'Space',
+    });
 
+    // Old default key KeyE must NOT trigger jump after override to Space
     adapter.injectKeyDown('KeyE', 0);
     const oldKeyFrame = adapter.poll(1 / 60, 16);
-    expect(oldKeyFrame.jump).toBe(false);
-    expect(oldKeyFrame.jumpJustPressed).toBe(false);
+    expect(oldKeyFrame.robotActions?.jump).toBe(false);
+    expect(oldKeyFrame.robotActionTriggers).toEqual([]);
     adapter.injectKeyUp('KeyE');
 
+    // Space triggers dynamic jump action
     adapter.injectKeyDown('Space', 20);
     const spaceJumpFrame = adapter.poll(1 / 60, 32);
-    expect(spaceJumpFrame.jump).toBe(true);
-    expect(spaceJumpFrame.jumpJustPressed).toBe(true);
+    expect(spaceJumpFrame.robotActions?.jump).toBe(true);
+    expect(spaceJumpFrame.robotActionTriggers).toEqual(['jump']);
     adapter.injectKeyUp('Space');
 
     // Custom spinTop rebind (KeyQ) drives CCW spinTop
@@ -125,42 +154,28 @@ describe('InputAdapter — Native Keybinds, Driving Mode Gate, Sensitivity & Poi
     expect(releasedFrame.boostCap).toBe(false);
   });
 
-  it('clears all 7 extended keybind overrides when setKeyBindings restores defaults or omits extended keys', () => {
-    const adapter = new InputAdapter({
-      robotCapabilities: { canJump: false, hasFold: true, hasLegs: false },
-    });
+  it('restores default universal bindings and dynamic robot action key overrides cleanly', () => {
+    const adapter = new InputAdapter();
+    const sentryActions = getBuiltinRobotControllerActions('tunnel_sentry');
+    adapter.setKeyBindings({ spinTopCcw: 'KeyB', spinTopCw: 'KeyV' });
+    adapter.setRobotActions('tunnel_sentry', sentryActions, { fold: 'KeyG', unfold: 'KeyT' });
 
-    adapter.setKeyBindings({
-      spinTopCcw: 'KeyB',
-      spinTopCw: 'KeyV',
-      fold: 'KeyG',
-      unfold: 'KeyT',
-      legLow: 'Digit6',
-      legMiddle: 'Digit7',
-      legHigh: 'Digit8',
-    });
-
-    // Verify custom overrides work before reset
+    // Custom overrides work before reset
     adapter.injectKeyDown('KeyV', 0);
     expect(adapter.poll(1 / 60, 16).spinDirection).toBe(-1);
     adapter.injectKeyUp('KeyV');
     adapter.injectKeyDown('KeyG', 20);
-    expect(adapter.getWantFold()).toBe(true);
+    expect(adapter.getRobotActionState().fold).toBe(true);
     adapter.injectKeyUp('KeyG');
 
-    // Calling setKeyBindings with DEFAULT_KEY_BINDINGS (which omits extended keys) MUST clear all 7 overrides!
+    // Restoring default universal bindings + clearing dynamic overrides restores defaults
     adapter.setKeyBindings({ ...DEFAULT_KEY_BINDINGS });
+    adapter.setRobotActions('tunnel_sentry', sentryActions, {});
     expect(adapter.getKeyBindings()).toMatchObject({
       spinTopCcw: NATIVE_KEY_BINDINGS.spinTopCcw,
       spinTopCw: NATIVE_KEY_BINDINGS.spinTopCw,
-      fold: NATIVE_KEY_BINDINGS.fold,
-      unfold: NATIVE_KEY_BINDINGS.unfold,
-      legLow: NATIVE_KEY_BINDINGS.legLow,
-      legMiddle: NATIVE_KEY_BINDINGS.legMiddle,
-      legHigh: NATIVE_KEY_BINDINGS.legHigh,
     });
 
-    // Old custom keys no longer trigger; native keys (ControlLeft CW, KeyQ unfold) work again
     adapter.injectKeyDown('KeyV', 40);
     expect(adapter.poll(1 / 60, 56).spinDirection).toBe(0);
     adapter.injectKeyUp('KeyV');
@@ -168,7 +183,8 @@ describe('InputAdapter — Native Keybinds, Driving Mode Gate, Sensitivity & Poi
     expect(adapter.poll(1 / 60, 76).spinDirection).toBe(-1);
     adapter.injectKeyUp('ControlLeft');
     adapter.injectKeyDown('KeyQ', 80);
-    expect(adapter.getWantFold()).toBe(false);
+    expect(adapter.getRobotActionState().fold).toBe(false);
+    expect(adapter.getRobotActionState().unfold).toBe(true);
     adapter.injectKeyUp('KeyQ');
   });
 
@@ -379,9 +395,10 @@ describe('InputAdapter — Native Keybinds, Driving Mode Gate, Sensitivity & Poi
     expect(resumed.firePrimary).toBe(false);
   });
 
-  it('enforces A/D and W/S last-key-wins opposing-key resolution (zero deadlock) and defaults wheel-leg stance to low', () => {
+  it('enforces A/D and W/S last-key-wins opposing-key resolution (zero deadlock) and defaults wheel-leg stance to leg_low', () => {
     const adapter = new InputAdapter();
-    expect(adapter.getLegStance()).toBe('low');
+    adapter.setRobotActions('wheel_leg', getBuiltinRobotControllerActions('wheel_leg'));
+    expect(adapter.getRobotActionState().leg_low).toBe(true);
 
     // Hold A (-1), press D while holding A -> +1 (no deadlock!), release D -> immediately reverts to -1
     adapter.injectKeyDown('KeyA', 0);

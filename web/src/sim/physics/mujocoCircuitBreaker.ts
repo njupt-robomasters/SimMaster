@@ -47,8 +47,9 @@ export function enforceCircuitBreaker(
     prevSimTimeSec?: number;
     controller?: DirectControllerState;
     energy?: ChassisEnergy2027;
+    refreshKinematics?: boolean;
   },
-): void {
+): boolean {
   const qpos = data.qpos;
   const qvel = data.qvel;
   let bad = false;
@@ -88,6 +89,7 @@ export function enforceCircuitBreaker(
 
   if (bad) {
     guard.circuitBreakerTrips++;
+    guard.hasValidContacts = false;
     if (guard.hasSafeSnapshot) {
       restoreSafeSnapshotZeroVel(qpos, qvel, bindings, guard);
     }
@@ -107,10 +109,7 @@ export function enforceCircuitBreaker(
       for (const idx of bindings.robotDofIndices) warm[idx] = 0;
     }
     if (recoveryContext?.controller) {
-      recoveryContext.controller.followYawRateRadS = 0;
-      recoveryContext.controller.airborneSec = 0;
-      recoveryContext.controller.spinBrakeSec = 0;
-      recoveryContext.controller.legDriveRateMps = 0;
+      recoveryContext.controller.jumpBuffered = false;
     }
     recoveryContext?.energy?.sanitize();
     restorePropJoints(bindings.propJoints, data.qpos, data.qvel);
@@ -122,7 +121,7 @@ export function enforceCircuitBreaker(
       data.time = prevSimTimeSec;
     }
     mj.mj_forward(model, data);
-    return;
+    return true;
   }
 
   const dOff = bindings.rootDofAdr;
@@ -172,7 +171,10 @@ export function enforceCircuitBreaker(
     }
   }
 
-  mj.mj_kinematics(model, data);
+  if (recoveryContext?.refreshKinematics !== false) {
+    mj.mj_kinematics(model, data);
+  }
+  return false;
 }
 
 function restoreSafeSnapshotZeroVel(

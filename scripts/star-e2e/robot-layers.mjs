@@ -94,10 +94,12 @@ function observeAssets() {
   const fetch = window.fetch.bind(window);
   probe.plans = [];
   probe.localRequests = [];
+  probe.controllerRequests = [];
   window.fetch = (target, init) => {
     const path = new URL(target?.url ?? target, location.href).pathname;
     if (path.includes('/robots/') && (path.includes('/local/') || path.includes('/firmware/'))) {
-      probe.localRequests.push(path);
+      if (path.endsWith('/local/controller.js')) probe.controllerRequests.push(path);
+      else probe.localRequests.push(path);
     }
     if (path === '/v1/assets/plan' || path === '/v1/assets/commit') {
       const { localRobotIds = [], files } = JSON.parse(init.body);
@@ -119,7 +121,12 @@ async function observe(players) {
 async function requests(page) {
   return page.eval(`[...new Set([...probe.localRequests, ...performance.getEntriesByType('resource')
     .map(r => new URL(r.name).pathname).filter(s => s.includes('/robots/') &&
-      (s.includes('/local/') || s.includes('/firmware/')))])]`);
+      (s.includes('/local/') || s.includes('/firmware/')) && !s.endsWith('/local/controller.js'))])]`);
+}
+
+async function controllerRequests(page) {
+  return page.eval(`[...new Set([...probe.controllerRequests, ...performance.getEntriesByType('resource')
+    .map(r => new URL(r.name).pathname).filter(s => s.includes('/robots/') && s.endsWith('/local/controller.js'))])]`);
 }
 
 /** Two independent imports share the same vehicle identity, never an ECU or firmware. */
@@ -171,7 +178,9 @@ async function startHil(ctx, id, archiveBytes) {
   await guest.until(`session.getSeatProfile(3) === '${id}' && state().controlSource === 'direct'`);
   const plans = await owner.eval('probe.plans.slice(' + first + ')');
   const expected = JSON.parse(readFileSync('assets/manifest.json', 'utf8')).files
-    .map(f => f.path).filter(p => p.startsWith('robots/' + id + '/local/')).sort();
+    .map(f => f.path)
+    .filter(p => p.startsWith('robots/' + id + '/local/') && !p.endsWith('/local/controller.js'))
+    .sort();
   if (!archiveBytes) assert.ok(expected.some(path => path.endsWith('/ecu.json')) && expected.some(path => path.endsWith('.elf')));
   for (const endpoint of ['plan', 'commit']) {
     const set = plans.filter(p => p.path === '/v1/assets/' + endpoint && p.localRobotIds.length);
@@ -183,6 +192,12 @@ async function startHil(ctx, id, archiveBytes) {
     }
   }
   assert.deepEqual(await requests(guest), [], 'Observer fetched an extension');
+  const guestControllers = await controllerRequests(guest);
+  assert.equal(
+    guestControllers.some(p => p.endsWith('/robots/' + id + '/local/controller.js')),
+    false,
+    'Observer fetched remote driver controller.js',
+  );
   await Promise.all(ctx.players.map(p => p.shot(id + '-hil')));
   const switching = await owner.eval('probe.plans.length');
   if (!await owner.eval("!!document.querySelector('[data-quick-sim-mode]')")) await toggleRobot(owner);

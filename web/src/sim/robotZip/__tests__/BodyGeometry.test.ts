@@ -66,12 +66,18 @@ describe('direct-drive motion and sensor geometry', () => {
       if (path.endsWith('physics/robot.xml')) return new Response(robotXml);
       if (path.endsWith('physics/collision/base.stl')) return new Response(new Uint8Array([1, 2]));
       if (path.endsWith('arenas/lab_flat/physics/mujoco.xml')) return new Response('<mujoco/>');
+      if (path.endsWith('/local/controller.js')) return new Response('', { status: 404 });
       throw new Error('Unexpected dependency ' + path);
     });
     const assets = new PhysicsSceneAssets('./assets', undefined, fetch);
     const load = () => assets.load('lab_flat', manifest, fetch, () => false);
-    expect((await load())?.ok).toBe(true);
-    expect(fetch).toHaveBeenCalledTimes(3);
+    const loaded = await load();
+    expect(loaded?.ok).toBe(true);
+    expect(loaded && loaded.ok ? loaded.files.controllerSource : undefined).toBeUndefined();
+    expect(fetch).toHaveBeenCalledTimes(4);
+    expect(
+      fetch.mock.calls.some(([path]) => String(path).includes('local/') && !String(path).endsWith('/local/controller.js')),
+    ).toBe(false);
     fetch.mockClear();
     robotXml = robotXml.replace('collision/base.stl', 'local/parts.stl');
     expect((await load())?.ok).toBe(false);

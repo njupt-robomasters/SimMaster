@@ -23,7 +23,7 @@ export class PhysicsWorkerFrames {
   private busy = false;
   private discardInFlightState = false;
   private pendingDtSec = 0;
-  private pendingJumpEdge = false;
+  private readonly pendingActionTriggers = new Set<string>();
   private pendingDeath = false;
   private pendingOverpowerTripped = false;
   private pendingPushedObstacles: WorkerObstaclePush[] = [];
@@ -45,7 +45,7 @@ export class PhysicsWorkerFrames {
 
   private clearInput(): void {
     this.pendingDtSec = 0;
-    this.pendingJumpEdge = false;
+    this.pendingActionTriggers.clear();
     this.pendingDeath = false;
     this.pendingOverpowerTripped = false;
   }
@@ -155,14 +155,14 @@ export class PhysicsWorkerFrames {
     const ext = input as ExtendedDirectControlInput;
     // 5. Dispatch next authoritative MuJoCo WASM step with real ChassisEnergy2027 power policy
     //    and live collidable obstacle descriptors for all other alive/on-field robots.
-    // Accumulate dt and edge-triggered Space jump whenever the worker is busy so high-Hz
-    // displays never drop jumps or lose physics time.
+    // Accumulate dt and edge-triggered actions whenever the worker is busy so high-Hz
+    // displays never drop actions or lose physics time.
     const isDrivingMode = input.cameraMode === 1 || input.cameraMode === 2;
     if (localDtSec > 0) {
       this.pendingDtSec = Math.min(0.05, this.pendingDtSec + localDtSec);
     }
-    if (isDrivingMode && ext.jumpJustPressed) {
-      this.pendingJumpEdge = true;
+    if (isDrivingMode && ext.robotActionTriggers?.length) {
+      for (const id of ext.robotActionTriggers) this.pendingActionTriggers.add(id);
     }
 
     // Preserve the death even if a buyback arrives before the worker replies.
@@ -172,9 +172,11 @@ export class PhysicsWorkerFrames {
     if (!localState) return;
 
     const dispatchDtSec = this.pendingDtSec;
-    const dispatchJumpJustPressed = this.pendingJumpEdge;
+    const dispatchTriggers = this.pendingActionTriggers.size > 0
+      ? Array.from(this.pendingActionTriggers)
+      : undefined;
     this.pendingDtSec = 0;
-    this.pendingJumpEdge = false;
+    this.pendingActionTriggers.clear();
     const workerCutSeconds = this.latestState?.chassisCutSeconds ?? 0;
     const drivePowered = drive.drivePowered && drive.externalCutSeconds <= 0;
     const driveCutActive = !drivePowered || workerCutSeconds > 0;
@@ -189,10 +191,8 @@ export class PhysicsWorkerFrames {
       moveRight: isDrivingMode ? input.moveRight : 0,
       spinTop: isDrivingMode ? input.spinTop : false,
       spinDirection: isDrivingMode ? ext.spinDirection : 0,
-      jump: isDrivingMode ? input.jump : false,
-      jumpJustPressed: isDrivingMode ? dispatchJumpJustPressed : false,
-      legStance: ext.legStance,
-      wantFold: ext.wantFold,
+      ...(isDrivingMode && ext.robotActions ? { robotActions: { ...ext.robotActions } } : {}),
+      ...(isDrivingMode && dispatchTriggers ? { robotActionTriggers: dispatchTriggers } : {}),
       gimbalWorldYawRad: localState.gimbalWorldYawRad,
       gimbalPitchRad: localState.gimbalPitchRad,
       driveCutActive,

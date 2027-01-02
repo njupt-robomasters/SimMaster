@@ -12,13 +12,13 @@ import {
   MujocoDirectEngine,
   type WorkerStepRequest,
 } from '../MujocoDirectCore';
-import { loadRealSceneRequest, makeIdleStep } from './physicsFixture';
+import { loadRealSceneRequest, makeIdleStep, type TestStepOverrides } from './physicsFixture';
 import { ChassisEnergy2027 } from '../../referee/ChassisEnergy2027';
 import { RefereeEngine2027 } from '../../referee/RefereeEngine2027';
 import { BottomLeftStatusPanel } from '@/ui/hud/BottomLeftStatusPanel';
 import type { WebMatchSnapshot } from '../../WebLocalSession';
 
-function makeStep(overrides: Partial<WorkerStepRequest> = {}): WorkerStepRequest {
+function makeStep(overrides: TestStepOverrides = {}): WorkerStepRequest {
   return makeIdleStep(Math.PI, {
     maxSpeedMps: 3.4,
     spinRateRadS: 9.0,

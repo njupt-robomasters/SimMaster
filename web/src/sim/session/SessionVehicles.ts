@@ -47,11 +47,18 @@ export class SessionVehicles {
 
   close(): void { this.closed = true; }
 
-  /** The session retains only the geometry and the handle for releasing the package URLs. */
-  private install({ profileId, manifest, robotXml, collisionMeshes, dispose }: LoadedRobotZipPackage): void {
+  /** The session retains only the geometry, optional direct controller source, and the handle for releasing URLs. */
+  private install({ profileId, manifest, robotXml, collisionMeshes, controllerSource, dispose }: LoadedRobotZipPackage): void {
     if (manifest.profileId !== profileId) throw new Error('Package and robot.json profileId must match.');
     this.registry.register(manifest);
-    this.packages.set(profileId, { assets: { robotXml, collisionMeshes }, dispose });
+    this.packages.set(profileId, {
+      assets: {
+        robotXml,
+        collisionMeshes,
+        ...(controllerSource !== undefined ? { controllerSource } : {}),
+      },
+      dispose,
+    });
   }
 
   register(pkg: LoadedRobotZipPackage): void {

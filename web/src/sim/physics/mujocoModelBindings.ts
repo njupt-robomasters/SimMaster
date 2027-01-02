@@ -1,16 +1,12 @@
 import type { MainModule, MjModel } from 'mujoco-js';
 import type { RobotManifest } from '../types';
-import { configureFoldContacts } from './mujocoFoldGuard';
 import {
   MAX_REMOTE_ROBOT_PROXIES,
   MJ_OBJ_ACTUATOR,
   MJ_OBJ_BODY,
   MJ_OBJ_GEOM,
   MJ_OBJ_JOINT,
-  MJ_OBJ_TENDON,
-  type FoldBinding,
   type JointMapping,
-  type LegBinding,
   type PropJointBinding,
   type RemoteProxyBinding,
   type RobotJointSlice,
@@ -114,6 +110,7 @@ export function bindRobotModelMetadata(
   const robotQposIndices: number[] = [];
   const robotDofIndices: number[] = [];
   const propJoints: PropJointBinding[] = [];
+  const jointByName = new Map<string, JointMapping>();
 
   for (let j = 0; j < model.njnt; j++) {
     const jBody = model.jnt_bodyid[j];
@@ -123,29 +120,46 @@ export function bindRobotModelMetadata(
     const nextDAdr = j + 1 < model.njnt ? model.jnt_dofadr[j + 1] : model.nv;
     const qLen = Math.max(1, nextQAdr - qAdr);
     const dLen = Math.max(1, nextDAdr - dAdr);
+    const name = readJointName(model, j);
 
     if (ownedBodyIds.has(jBody)) {
       robotJointSlices.push({ qposAdr: qAdr, qposLen: qLen, dofAdr: dAdr, dofLen: dLen });
       for (let k = 0; k < qLen; k++) robotQposIndices.push(qAdr + k);
       for (let k = 0; k < dLen; k++) robotDofIndices.push(dAdr + k);
+      if (qLen === 1 && dLen === 1) {
+        const directAct = mj.mj_name2id(model, MJ_OBJ_ACTUATOR, name);
+        jointByName.set(name, {
+          name,
+          jntId: j,
+          qposAdr: qAdr,
+          dofAdr: dAdr,
+          actuatorId: directAct >= 0 ? directAct : (actByJoint.get(j) ?? -1),
+        });
+      }
     } else {
-      const name = readJointName(model, j);
       propJoints.push(classifyPropJoint(model, j, name, qAdr, dAdr));
     }
   }
 
   const jointMappings: JointMapping[] = [];
   for (const jName of manifest.syncJoints) {
+    const existing = jointByName.get(jName);
+    if (existing) {
+      jointMappings.push(existing);
+      continue;
+    }
     const jId = mj.mj_name2id(model, MJ_OBJ_JOINT, jName);
     if (jId < 0) continue;
     const directAct = mj.mj_name2id(model, MJ_OBJ_ACTUATOR, jName);
-    jointMappings.push({
+    const mapping: JointMapping = {
       name: jName,
       jntId: jId,
       qposAdr: model.jnt_qposadr[jId],
       dofAdr: model.jnt_dofadr[jId],
       actuatorId: directAct >= 0 ? directAct : (actByJoint.get(jId) ?? -1),
-    });
+    };
+    jointByName.set(jName, mapping);
+    jointMappings.push(mapping);
   }
 
   const yawJId = mj.mj_name2id(model, MJ_OBJ_JOINT, manifest.joints.gimbalYaw.joint);
@@ -157,56 +171,6 @@ export function bindRobotModelMetadata(
   const gimbalPitchDofAdr = pitchJId >= 0 ? model.jnt_dofadr[pitchJId] : -1;
   const gimbalPitchActId = pitchJId >= 0 ? (actByJoint.get(pitchJId) ?? -1) : -1;
   const pitchBodyId = pitchJId >= 0 ? model.jnt_bodyid[pitchJId] : -1;
-
-  // Bind symmetric five-bar leg transmissions and zero passive tendons in direct-drive mode
-  const legs: LegBinding[] = [];
-  for (const trans of Object.values(manifest.transmissions ?? {})) {
-    if (trans.type !== 'symmetric_five_bar') continue;
-    const [hipName, kneeName] = trans.joints;
-    const hipJId = mj.mj_name2id(model, MJ_OBJ_JOINT, hipName);
-    const kneeJId = mj.mj_name2id(model, MJ_OBJ_JOINT, kneeName);
-    let tendonId = -1;
-    if (trans.tendon) {
-      tendonId = mj.mj_name2id(model, MJ_OBJ_TENDON, trans.tendon);
-      if (tendonId >= 0) {
-        if (model.tendon_stiffness) model.tendon_stiffness[tendonId] = 0;
-        if (model.tendon_damping) model.tendon_damping[tendonId] = 0;
-      }
-    }
-    if (hipJId >= 0 && kneeJId >= 0) {
-      legs.push({
-        hipQposAdr: model.jnt_qposadr[hipJId],
-        hipDofAdr: model.jnt_dofadr[hipJId],
-        hipActId: actByJoint.get(hipJId) ?? -1,
-        kneeQposAdr: model.jnt_qposadr[kneeJId],
-        kneeDofAdr: model.jnt_dofadr[kneeJId],
-        kneeActId: actByJoint.get(kneeJId) ?? -1,
-        tendonId,
-      });
-    }
-  }
-
-  let foldBinding: FoldBinding | null = null;
-  if (manifest.kinematics.fold) {
-    const f = manifest.kinematics.fold;
-    const smallYawId = mj.mj_name2id(model, MJ_OBJ_JOINT, f.smallYawJoint);
-    const foldPitchId = mj.mj_name2id(model, MJ_OBJ_JOINT, f.pitchJoint);
-    const followerId = mj.mj_name2id(model, MJ_OBJ_JOINT, f.followerJoint);
-    if (smallYawId >= 0 && foldPitchId >= 0) {
-      const foldDofs: number[] = [model.jnt_dofadr[smallYawId], model.jnt_dofadr[foldPitchId]];
-      if (followerId >= 0) foldDofs.push(model.jnt_dofadr[followerId]);
-      if (gimbalPitchDofAdr >= 0) foldDofs.push(gimbalPitchDofAdr);
-      if (gimbalYawDofAdr >= 0) foldDofs.push(gimbalYawDofAdr);
-      foldBinding = {
-        geometry: f,
-        smallYawQpos: model.jnt_qposadr[smallYawId],
-        foldPitchQpos: model.jnt_qposadr[foldPitchId],
-        followerQpos: followerId >= 0 ? model.jnt_qposadr[followerId] : -1,
-        foldDofs,
-        movingBodies: configureFoldContacts(model, foldDofs),
-      };
-    }
-  }
 
   const wheels: WheelBinding[] = [];
   const wheelBodySet = new Set<number>();
@@ -242,23 +206,7 @@ export function bindRobotModelMetadata(
     if (wheelContactBodyIds.has(bodyParent[bid])) wheelContactBodyIds.add(bid);
   }
 
-  const isBalanceWheelLeg = legs.length > 0 && wheels.length <= 2;
-  if (isBalanceWheelLeg) {
-    // Use the housing's own low sliding friction against rough ground and walls.
-    // A 16 ms response spreads a sharp edge impact across several substeps.
-    // The 16 cm rolling friction length represents a broad bumper contact.
-    // These are passive collision constraints, separate from tire friction.
-    for (let g = 0; g < model.ngeom; g++) {
-      if (model.geom_bodyid[g] !== baseBodyId) continue;
-      model.geom_priority[g] = Math.max(1, model.geom_priority[g]);
-      model.geom_condim[g] = 6;
-      if (model.geom_solref[2 * g] > 0) model.geom_solref[2 * g] = Math.max(0.016, model.geom_solref[2 * g]);
-      model.geom_friction[3 * g + 2] = Math.max(0.16, model.geom_friction[3 * g + 2]);
-    }
-  }
-
   return {
-    isBalanceWheelLeg,
     baseBodyId,
     pitchBodyId,
     rootQposAdr,
@@ -274,8 +222,10 @@ export function bindRobotModelMetadata(
     robotQposIndices,
     robotDofIndices,
     jointMappings,
+    jointByName,
+    extraPublishedJoints: [],
+    guardedMovingBodies: new Set<number>(),
     allRobotActIds,
-    legs,
     wheels,
     wheelContactBodyIds,
     pyramidalCone: mj.mj_isPyramidal(model) !== 0,
@@ -287,7 +237,6 @@ export function bindRobotModelMetadata(
     gimbalPitchQposAdr,
     gimbalPitchDofAdr,
     gimbalPitchActId,
-    foldBinding,
   };
 }
 

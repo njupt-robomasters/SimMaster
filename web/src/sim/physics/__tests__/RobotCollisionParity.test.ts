@@ -15,9 +15,10 @@ import {
   makeIdleStep,
   makeRealAssetsFetch,
   rollPitchDegFromQuat,
+  type TestStepOverrides,
 } from './physicsFixture';
 
-function makeDriveStep(yawRad: number, overrides: Partial<WorkerStepRequest> = {}): WorkerStepRequest {
+function makeDriveStep(yawRad: number, overrides: TestStepOverrides = {}): WorkerStepRequest {
   return makeIdleStep(yawRad, { legStance: 'low', maxSpeedMps: 3.5, ...overrides });
 }
 
