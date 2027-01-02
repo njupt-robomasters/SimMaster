@@ -114,8 +114,8 @@ static void close_client(void *opaque)
     g_free(client);
 }
 
-/* BinaryWriter sends fields separately. Accumulate a complete command before
- * suspending the reader at a 1 ms boundary, especially for large ELF uploads. */
+/* SWD clients may send fields across multiple TCP segments. Accumulate a
+ * complete command before suspending at a 1 ms boundary. */
 static int frame_size(GByteArray *input)
 {
     const uint8_t *p = input->data;
@@ -133,7 +133,7 @@ static int frame_size(GByteArray *input)
             return 6;
         }
         uint32_t size = ldl_le_p(p + 2);
-        return size && size <= 256 * MiB ? (int)size + 6 : -1;
+        return size && size <= 16 * MiB ? (int)size + 6 : -1;
     }
     case 7:
         return 2;
@@ -287,7 +287,7 @@ static void receive_command(void *opaque)
     if (!size) {
         return;
     }
-    if (size < 0) {
+    if (size < 0 || client->input->len + (size_t)size > 16 * MiB + 64) {
         close_client(client);
         return;
     }
@@ -341,10 +341,16 @@ static void select_target(void *opaque)
 {
     int fd = GPOINTER_TO_INT(opaque);
     uint8_t cmd = 0;
-    if (recv(fd, (void *)&cmd, 1, 0) != 1) {
+    int n = sm_debug_receive(fd, &cmd, 1);
+    if (n == 0) {
+        return;
+    }
+    if (n < 0) {
         sm_close(fd);
         return;
     }
+    qemu_set_fd_handler(fd, NULL, NULL, NULL);
+    qemu_socket_set_block(fd);
     Error *err = NULL;
     SmOutput response = { 0 };
     unsigned result = 0;

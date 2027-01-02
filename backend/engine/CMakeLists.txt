@@ -47,7 +47,7 @@ target_compile_definitions(platform PUBLIC ASIO_STANDALONE ASIO_NO_DEPRECATED)
 target_link_libraries(platform PUBLIC Threads::Threads)
 if(WIN32)
     target_compile_definitions(platform PUBLIC WIN32_LEAN_AND_MEAN NOMINMAX _WIN32_WINNT=0x0A00 UNICODE _UNICODE)
-    target_link_libraries(platform PUBLIC ws2_32 mswsock iphlpapi bcrypt winmm)
+    target_link_libraries(platform PUBLIC ws2_32 mswsock iphlpapi bcrypt)
     target_compile_options(platform PUBLIC /utf-8 /bigobj /permissive- /Zc:__cplusplus)
 elseif(APPLE)
     include(CheckCXXSourceCompiles)
@@ -57,9 +57,6 @@ elseif(APPLE)
         target_compile_options(platform PUBLIC -fexperimental-library)
         target_link_options(platform PUBLIC -fexperimental-library)
     endif()
-else()
-    find_package(OpenSSL REQUIRED COMPONENTS Crypto)
-    target_link_libraries(platform PUBLIC OpenSSL::Crypto)
 endif()
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     target_sources(platform PRIVATE platform/elevation_linux.cpp platform/wsl/elevation.cpp)
@@ -125,7 +122,7 @@ else()
     set_target_properties(SimMaster.Engine PROPERTIES BUILD_WITH_INSTALL_RPATH YES INSTALL_RPATH "$ORIGIN/runtime/mujoco")
 endif()
 install(TARGETS SimMaster.Engine RUNTIME DESTINATION .)
-add_executable(openocd openocd/main.cpp openocd/probe.cpp openocd/commands.cpp openocd/gdb.cpp)
+add_executable(openocd openocd/main.cpp openocd/probe.cpp openocd/commands.cpp openocd/emberprobe.cpp openocd/gdb.cpp)
 target_link_libraries(openocd PRIVATE platform)
 target_precompile_headers(openocd PRIVATE core/base.hpp core/socket.hpp)
 install(TARGETS openocd RUNTIME DESTINATION openocd_proxy/bin)
@@ -166,9 +163,43 @@ if(BUILD_TESTING)
     add_executable(mcu_devices_test tests/mcu_devices.cpp)
     target_link_libraries(mcu_devices_test PRIVATE mcu_devices)
     add_test(NAME engine_mcu_devices COMMAND mcu_devices_test "${CMAKE_CURRENT_SOURCE_DIR}/../../assets/robots")
+    add_executable(engine_core_test tests/engine_core.cpp core/log.cpp cli/config.cpp
+        physics/model.cpp physics/world.cpp physics/scene.cpp mcu/drive.cpp
+        openocd/probe.cpp openocd/commands.cpp openocd/emberprobe.cpp openocd/gdb.cpp)
+    target_include_directories(engine_core_test PRIVATE "${MUJOCO_SDK}/include")
+    target_link_libraries(engine_core_test PRIVATE platform mcu_devices "${MUJOCO}")
+    target_precompile_headers(engine_core_test PRIVATE core/base.hpp core/socket.hpp)
+    if(WIN32)
+        target_link_libraries(engine_core_test PRIVATE delayimp)
+        target_link_options(engine_core_test PRIVATE /DELAYLOAD:mujoco.dll)
+        add_custom_command(TARGET engine_core_test POST_BUILD
+            COMMAND "${CMAKE_COMMAND}" -E copy_if_different
+                "${MUJOCO_SDK}/mujoco.dll"
+                "$<TARGET_FILE_DIR:engine_core_test>/mujoco.dll")
+    elseif(APPLE)
+        add_custom_command(TARGET engine_core_test POST_BUILD
+            COMMAND "${CMAKE_COMMAND}" -E copy_if_different
+                "${MUJOCO_SDK}/libmujoco.dylib"
+                "$<TARGET_FILE_DIR:engine_core_test>/libmujoco.dylib")
+        set_target_properties(engine_core_test PROPERTIES BUILD_WITH_INSTALL_RPATH YES
+            INSTALL_RPATH "@loader_path;${CMAKE_INSTALL_PREFIX}/runtime/mujoco;${MUJOCO_SDK}")
+    else()
+        # Copy (not symlink) libmujoco.so.<version> beside engine_core_test so both cold
+        # builds and cache-hit CI runs (without tools/mujoco/) resolve SONAME cleanly.
+        add_custom_command(TARGET engine_core_test POST_BUILD
+            COMMAND "${CMAKE_COMMAND}" -E copy_if_different
+                "${MUJOCO_SDK}/libmujoco.so"
+                "$<TARGET_FILE_DIR:engine_core_test>/libmujoco.so.${sdk_version}")
+        set_target_properties(engine_core_test PROPERTIES BUILD_WITH_INSTALL_RPATH YES
+            INSTALL_RPATH "$ORIGIN;${CMAKE_INSTALL_PREFIX}/runtime/mujoco;${MUJOCO_SDK}")
+    endif()
+    add_test(NAME engine_core COMMAND engine_core_test
+        "${CMAKE_CURRENT_SOURCE_DIR}/../../assets"
+        "${CMAKE_CURRENT_SOURCE_DIR}/boards"
+        "${MUJOCO_SDK}")
     add_custom_target(engine_tests ALL
         COMMAND "${CMAKE_CTEST_COMMAND}" --output-on-failure --no-tests=error -R "^engine_" -C "$<CONFIG>"
-        DEPENDS usbip_test usbip_session_test doctor_test mcu_devices_test
+        DEPENDS usbip_test usbip_session_test doctor_test mcu_devices_test engine_core_test
         WORKING_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}"
         VERBATIM USES_TERMINAL)
 endif()

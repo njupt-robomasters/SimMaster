@@ -90,7 +90,7 @@ void cameras() {
         return {0,{}};
     }};
     camera(arv);
-    check(arv.commands.at(0) == Strings{"env","GST_PLUGIN_FEATURE_RANK=gtkglsink:NONE,glimagesink:NONE,xvimagesink:NONE,existing:42",
+    check(arv.commands.at(0) == Strings{"env","GST_PLUGIN_FEATURE_RANK=existing:42,gtkglsink:NONE,glimagesink:NONE,xvimagesink:NONE",
           "GDK_BACKEND=x11","arv-viewer-0.8"},"Aravis software rendering in WSLg");
     string path = "/tmp/海康 相机/it's $(value).ini";
     auto cfg = parseRequest({"hik","fix-mvs","--config",path});
@@ -299,6 +299,10 @@ void streams() {
     auto queryPacket = query(9);
     commands.add(queryPacket);
     check(std::ranges::equal(commands.next(),queryPacket),"WSL command framing");
+    Bytes noisy{0x11, 0x22, 0x33};
+    noisy.insert(noisy.end(), queryPacket.begin(), queryPacket.end());
+    commands.add(noisy);
+    check(std::ranges::equal(commands.next(),queryPacket),"WSL command SOF resync past noise");
     commands.add(Bytes{0,0,0,0});
     rejects([&] { commands.next(); },"invalid WSL length");
 }

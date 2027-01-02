@@ -8,7 +8,7 @@ typedef struct {
     QEMUTimer *idle_timer;
     uint8_t rx[256];
     uint32_t read_at, rx_count;
-    bool idle, sr_read, tc;
+    bool idle, sr_read, tc, ore;
 } Uart;
 
 static SmOutput bursts;
@@ -123,14 +123,16 @@ static int64_t idle_delay(SmDevice *u)
         div = ((div & ~15u) >> 1) | (div & 7);
     }
     unsigned index = v2 ? REG(u, 0x2c) & 15 : 0;
-    uint64_t ticks = sm.tick_length * 500 * half_bits;
+    uint64_t ticks = (uint64_t)sm.tick_length * 500 * half_bits;
     if (!div) {
         return DIV_ROUND_UP(ticks, 115200);
     }
     if (index < ARRAY_SIZE(prescaler)) {
         div *= prescaler[index];
     }
-    return DIV_ROUND_UP(ticks * div, sm_number(u, "frequency", 0));
+    uint32_t freq = sm_number(u, "frequency", 0);
+    int64_t ns = (int64_t)muldiv64(ticks, div, freq);
+    return ns > 0 ? ns : 1;
 }
 
 void sm_serial_receive(SmDevice *u, const uint8_t *data, unsigned len)
@@ -140,11 +142,15 @@ void sm_serial_receive(SmDevice *u, const uint8_t *data, unsigned len)
     }
     Uart *s = u->state;
     SmDma *rx = u->dma[0];
+    unsigned offset = 0;
     if ((cr3(u) & 64) && sm_dma_length(rx)) {
-        sm_dma_copy(rx, (uint8_t *)data, len, 1);
-    } else {
-        for (unsigned n = 0; n < len && s->rx_count < ARRAY_SIZE(s->rx); ++n) {
+        offset = sm_dma_copy(rx, (uint8_t *)data, len, 1);
+    }
+    for (unsigned n = offset; n < len; ++n) {
+        if (s->rx_count < ARRAY_SIZE(s->rx)) {
             s->rx[(s->read_at + s->rx_count++) & 255] = data[n];
+        } else {
+            s->ore = true;
         }
     }
     timer_mod(s->idle_timer, sm_now() + idle_delay(u));
@@ -157,7 +163,8 @@ uint32_t sm_serial_read(SmDevice *u, uint32_t off)
     bool v2 = u->rev == 2;
     if (off == (v2 ? 0x1c : 0)) {
         s->sr_read = true;
-        uint32_t flags = 128 | (s->tc ? 64 : 0) | (s->rx_count ? 32 : 0) | (s->idle ? 16 : 0);
+        uint32_t flags = 128 | (s->tc ? 64 : 0) | (s->rx_count ? 32 : 0) |
+                         (s->idle ? 16 : 0) | (s->ore ? 8 : 0);
         if (v2 && enabled(u)) {
             flags |= (cr1(u) & 8 ? 1u << 21 : 0) | (cr1(u) & 4 ? 1u << 22 : 0);
         }
@@ -165,7 +172,7 @@ uint32_t sm_serial_read(SmDevice *u, uint32_t off)
     }
     if (off == (v2 ? 0x24 : 4)) {
         if (!v2 && s->sr_read) {
-            s->sr_read = s->idle = false;
+            s->sr_read = s->idle = s->ore = false;
         }
         uint8_t byte = 0;
         if (s->rx_count) {
@@ -178,29 +185,35 @@ uint32_t sm_serial_read(SmDevice *u, uint32_t off)
     return REG(u, off);
 }
 
-void sm_serial_write(SmDevice *u, uint32_t off, uint32_t value)
+void sm_serial_write(SmDevice *u, uint32_t off, uint32_t data, uint32_t mask)
 {
     bool v2 = u->rev == 2;
     Uart *s = u->state;
+    uint32_t written = data & mask;
     if (off == (v2 ? 0x28 : 4)) {
-        uint8_t b = value;
+        uint8_t b = (uint8_t)(written >> (8 * u->byte_off));
         if (transmitting(u)) {
             emit(u, &b, 1);
         }
     } else if (v2 && off == 0x20) {
-        if (value & 16) {
+        if (written & 8) {
+            s->ore = false;
+        }
+        if (written & 16) {
             s->idle = false;
         }
-        if (value & 64) {
+        if (written & 64) {
             s->tc = false;
         }
-    } else if (v2 && off == 0x18 && (value & 8)) {
+    } else if (v2 && off == 0x18 && (written & 8)) {
         s->rx_count = 0;
     } else if (!v2 && off == 0) {
-        s->tc &= !!(value & 64);
+        if (mask & 64) {
+            s->tc &= !!(data & 64);
+        }
     } else {
         bool before = transmitting(u) && (cr3(u) & 128);
-        REG(u, off) = value;
+        REG(u, off) = sm_rmw(REG(u, off), data, mask);
         if (!before && transmitting(u) && (cr3(u) & 128)) {
             sm_uart_drain(u);
         }

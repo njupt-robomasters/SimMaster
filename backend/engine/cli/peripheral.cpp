@@ -42,7 +42,13 @@ Output invoke(const Strings &args, bool live) {
     argv.push_back(nullptr);
     const auto pid = ::fork();
     if (pid < 0) throw std::runtime_error("无法启动 " + args.front());
-    if (pid == 0) { ::execv(file.c_str(),argv.data()); ::_exit(127); }
+    if (pid == 0) {
+        long limit = ::sysconf(_SC_OPEN_MAX);
+        if (limit < 0 || limit > 4096) limit = 4096;
+        for (int fd = STDERR_FILENO + 1; fd < limit; ++fd) ::close(fd);
+        ::execv(file.c_str(), argv.data());
+        ::_exit(127);
+    }
     int status;
     while (::waitpid(pid,&status,0) < 0) {
         if (errno != EINTR) throw std::runtime_error("等待进程失败");

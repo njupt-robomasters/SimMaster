@@ -4,9 +4,9 @@
 
 namespace sm {
 struct Supply {
+    static constexpr double maxPowerLimitW = 65535.;
     bool chassis = true, gimbal = true, shooter = true, trip = false, coast = false, dead = false;
     double limit = 60;
-    bool unlimited() const { return limit >= 65535; }
 };
 struct Tuning {
     double voltage = 25.2, resistance = 40, friction = .9, spread = 0, dispersion = 0;

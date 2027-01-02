@@ -43,7 +43,15 @@ public:
     }
     View next() {
         auto bytes = View(pending).subspan(first);
+        if (!stream && !bytes.empty() && bytes[0] != 0xaa) {
+            auto sof = std::find(bytes.begin(), bytes.end(), uint8_t(0xaa));
+            if (sof != bytes.end()) {
+                first += size_t(sof - bytes.begin());
+                bytes = View(pending).subspan(first);
+            }
+        }
         if (bytes.size() < 4) return {};
+        if (!stream && (bytes[0] != 0xaa || bytes[1] != 0)) throw std::runtime_error("MID-360 数据长度无效");
         size_t size = load<uint16_t>(&bytes[stream ? 1 : 2]);
         if (size < (stream ? 36u : 24u) || size > 4096) throw std::runtime_error("MID-360 数据长度无效");
         if (bytes.size() < size) return {};

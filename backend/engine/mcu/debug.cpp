@@ -8,56 +8,103 @@ size_t Hil::boardIndex(const string &id) const {
     throw std::invalid_argument("Unknown MCU board: " + id);
 }
 std::set<int> Hil::debugPorts() const {
-    return proxy ? std::set<int>{gdbPort,tclPort} : std::set<int>{};
+    std::lock_guard slock(stateGate);
+    return snap.debugPorts;
 }
-bool Hil::debuggerAttached() const {
-    if (!proxy || selected < 0) return false;
-    return debugConnected(debugPorts(), {proxy->pid(), qemu->at(selected).pid()});
+bool Hil::debuggerAttached() {
+    std::set<int> ports;
+    std::vector<int> pids;
+    {
+        std::lock_guard slock(stateGate);
+        if (!snap.gdbListening) return false;
+        ports = snap.debugPorts;
+        pids = snap.debugPids;
+    }
+    const bool attached = debugConnected(ports, pids);
+    {
+        std::lock_guard slock(stateGate);
+        if (snap.gdbListening) snap.gdbAttached = attached;
+    }
+    return attached;
+}
+void Hil::stopDebugLocked() {
+    if (selected < 0 && !proxy) return;
+    std::error_code ec;
+    fs::remove(opts.data / "swd", ec);
+    const int prevSelected = std::exchange(selected, -1);
+    auto oldProxy = std::move(proxy);
+    {
+        std::lock_guard slock(stateGate);
+        snap.gdbListening = false;
+        snap.gdbAttached = false;
+        snap.debugPorts.clear();
+        snap.debugPids.clear();
+    }
+    if (oldProxy) {
+        oldProxy->closeInput();
+        oldProxy->wait(300ms);
+    }
+    if (prevSelected >= 0 && running && qemu) {
+        try { qemu->at(prevSelected).select(255); }
+        catch (const std::exception &e) { if (running) log.write("MCU", e.what(), true); }
+    }
 }
 void Hil::stopDebug() {
-    if (selected < 0) return;
-    std::error_code ec;
-    fs::remove(opts.data / "swd",ec);
-    if (proxy) {
-        proxy->closeInput();
-        proxy->wait(300ms);
-    }
-    try { if (running) qemu->at(selected).select(255); }
-    catch (const std::exception &e) { if (running) log.write("MCU",e.what(),true); }
-    selected = -1;
-    proxy.reset();
+    std::lock_guard dlock(debugGate);
+    stopDebugLocked();
 }
-void Hil::startDebug() {
+void Hil::startDebugLocked() {
     require(gdbPort >= 0 && gdbPort <= 65535 && tclPort >= 0 && tclPort <= 65535, "Invalid debug port");
-    auto index = boardIndex(debugBoard);
-    int swd = qemu->at(index).select(0);
-    require(swd > 0 && swd <= 65535,"SWD unavailable");
+    const auto index = boardIndex(debugBoard);
+    const int swd = qemu->at(index).select(0);
+    require(swd > 0 && swd <= 65535, "SWD unavailable");
     selected = int(index);
     try {
         const auto dir = opts.root / "openocd_proxy";
-        Strings args{"-s",utf8(dir / "scripts"),"-f","interface/simmaster.cfg", "-c","gdb_port " + to_string(gdbPort),
-                     "-c","tcl_port " + to_string(tclPort)};
-        Child::Env env{{"SIMMASTER_MEM_PORT",to_string(swd)}, {"SIMMASTER_CONFIG_DIR", utf8(opts.data)}};
-        proxy = std::make_unique<Child>(dir / "bin" / exe("openocd"), args, env,
-            [this](const string &s) { log.write("MCU",s); });
-        auto end = Clock::now()+5s;
-        while (proxy->running() && Clock::now() < end) {
+        Strings args{"-s", utf8(dir / "scripts"), "-f", "interface/simmaster.cfg",
+                     "-c", "gdb_port " + to_string(gdbPort), "-c", "tcl_port " + to_string(tclPort)};
+        Child::Env env{{"SIMMASTER_MEM_PORT", to_string(swd)}, {"SIMMASTER_CONFIG_DIR", utf8(opts.data)}};
+        auto spawned = std::make_unique<Child>(dir / "bin" / exe("openocd"), args, env,
+            [this](const string &s) { log.write("MCU", s); });
+        const auto end = Clock::now() + 5s;
+        while (spawned->running() && Clock::now() < end) {
             int tcl = 0, gdb = 0;
-            for (auto &line : split(proxy->tail(),'\n')) {
+            for (auto &line : split(spawned->tail(), '\n')) {
                 constexpr string_view start = "Info : Listening on port ";
                 if (!line.starts_with(start)) continue;
                 if (line.find("for tcl connections") != line.npos) tcl = std::stoi(line.substr(start.size()));
                 if (line.find("for gdb connections") != line.npos) gdb = std::stoi(line.substr(start.size()));
             }
             if (tcl && gdb) {
-                tclPort = tcl; gdbPort = gdb;
+                tclPort = tcl;
+                gdbPort = gdb;
+                const int proxyPid = spawned->pid();
+                const int qemuPid = qemu->at(index).pid();
+                proxy = std::move(spawned);
                 atomicWrite(opts.data / "swd", to_string(swd));
+                {
+                    std::lock_guard slock(stateGate);
+                    snap.debugBoard = debugBoard;
+                    snap.gdbPort = gdbPort;
+                    snap.tclPort = tclPort;
+                    snap.gdbListening = true;
+                    snap.gdbAttached = false;
+                    snap.debugPorts = {gdbPort, tclPort};
+                    snap.debugPids = {proxyPid, qemuPid};
+                }
                 return;
             }
             std::this_thread::sleep_for(10ms);
         }
-        throw std::runtime_error("OpenOCD startup failed: " + proxy->tail());
-    } catch (...) { stopDebug(); throw; }
+        throw std::runtime_error("OpenOCD startup failed: " + spawned->tail());
+    } catch (...) {
+        stopDebugLocked();
+        throw;
+    }
+}
+void Hil::startDebug() {
+    std::lock_guard dlock(debugGate);
+    startDebugLocked();
 }
 // Reset and debug can also be requested before the first HIL start.
 void Hil::ensureBoards() {
@@ -68,16 +115,30 @@ void Hil::ensureBoards() {
 }
 void Hil::toggle(const Json &p) {
     if (field(p, "enabled", false)) ensureBoards();
-    GateGuard lock(*this);
-    string target = field(p,"enabled",false) ? boards.at(boardIndex(field(p,"boardId"))).id : "";
-    stopDebug();
+    // Subprocess start/stop runs under debugGate OUTSIDE Hil::gate so toggling OpenOCD
+    // never stalls the 1 kHz HIL simulation loop for up to 5 seconds.
+    std::lock_guard dlock(debugGate);
+    const string target = field(p, "enabled", false) ? boards.at(boardIndex(field(p, "boardId"))).id : "";
+    stopDebugLocked();
     debugBoard = target;
-    gdbPort = field(p,"gdbPort",3333); tclPort = field(p,"tclPort",6666);
+    gdbPort = field(p, "gdbPort", 3333);
+    tclPort = field(p, "tclPort", 6666);
     fault.clear();
-    if (running && !target.empty()) {
-        try { startDebug(); }
-        catch (const std::exception &e) { fault = e.what(); log.write("MCU",fault,true); }
+    {
+        std::lock_guard slock(stateGate);
+        snap.debugBoard = debugBoard;
+        snap.gdbPort = gdbPort;
+        snap.tclPort = tclPort;
+        snap.fault.clear();
     }
+    if (running && !target.empty()) {
+        try { startDebugLocked(); }
+        catch (const std::exception &e) {
+            fault = e.what();
+            log.write("MCU", fault, true);
+        }
+    }
+    publishSnapshot();
 }
 void Hil::resetBoard(const Json &p) {
     ensureBoards();
@@ -103,18 +164,23 @@ void Hil::resetBoard(const Json &p) {
         }
     }
     b.custom = fs::is_regular_file(b.storage / "firmware.elf");
-    std::lock_guard poseLock(poseGate);
-    if (!lastPose.is_null()) {
-        lastPose["boards"] = telemetry();
-        lastPose["customUiGraphics"] = Json::array();
-        lastPose.erase("sentryCommands");
-        lastPose.erase("sentryResetSequence");
+    {
+        std::lock_guard poseLock(poseGate);
+        if (!lastPose.is_null()) {
+            lastPose["boards"] = telemetry();
+            lastPose["customUiGraphics"] = Json::array();
+            lastPose.erase("sentryCommands");
+            lastPose.erase("sentryResetSequence");
+        }
     }
+    publishSnapshot();
 }
 void Hil::program(const fs::path &assets, const Json &p, bool restart) {
     auto profileId = field(p,"profileId",profile);
     auto boardId = field(p,"boardId");
     require(!assets.empty() && identifier(profileId) && identifier(boardId), "Invalid board selection");
+    const int requestedMips = field(p, "mips", 0);
+    if (requestedMips != 0) validateMips(requestedMips);
     auto root = assets / "robots" / profileId;
     const auto ecu = validateRobot(root, true);
     auto &list = ecu.at("boards");
@@ -125,16 +191,19 @@ void Hil::program(const fs::path &assets, const Json &p, bool restart) {
     require(fs::is_regular_file(path) && fs::file_size(path) <= 16*1024*1024, "Invalid firmware path or size");
     auto elf = readFile(path);
     Flash(target.manifest).segments(elf);
-    restart &= running;
-    if (profile != profileId || boards.empty() || boundRoot != assets) bind(assets,arena,profileId,robot,ecu);
-    else stop();
+    const bool sameProfile = (profile == profileId && boundRoot == assets);
+    restart &= running && sameProfile;
+    if (sameProfile) stop();
     {
         FileLock lease(target.storage / ".lock");
         atomicWrite(target.storage / "firmware.elf",elf);
     }
-    auto &b = boards.at(boardIndex(boardId));
-    b.custom = true;
-    if (field(p,"mips",0) > 0) b.budget = p.at("mips");
+    if (sameProfile && !boards.empty()) {
+        auto &b = boards.at(boardIndex(boardId));
+        b.custom = true;
+        if (requestedMips > 0) b.budget = requestedMips;
+        publishSnapshot();
+    }
     if (restart) {
         auto params = startParams;
         params["profileId"] = profile;

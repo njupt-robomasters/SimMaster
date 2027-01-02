@@ -97,11 +97,12 @@ void Drive::fire(const World &world, Json &events) {
     speed = (l+r)*.5*radius;
     if (elapsed-lastFire > std::max(.5, 2/std::max(rate,1.))) rate = 0;
     if ((!ports.shooter && !ports.coast) || std::min(l,r)*radius < 1) { pending = 0; return; }
-    pending += motors[feeder].speed*.001*shotsPerRev/tau;
+    // Never accumulate negative debt when firmware reverses the feeder to unjam,
+    // and never throw inside the 1 kHz HIL loop on extreme transient speeds.
+    pending = std::max(0., pending + motors[feeder].speed*.001*shotsPerRev/tau);
     if (pending < 1) return;
-    int count = int(pending);
-    require(count <= 1024, "Invalid feeder travel");
-    pending -= count;
+    const int count = std::min(int(pending), 16);
+    pending = std::min(pending - count, 1.);
     rate = count/(elapsed-lastFire);
     lastFire = elapsed;
     shots += count;

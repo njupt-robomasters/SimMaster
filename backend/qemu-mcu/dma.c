@@ -72,8 +72,9 @@ static void advance(SmDma *s, unsigned n)
 
 /* Normal byte streams move in one contiguous memory transaction. Preserve
  * nonincrementing and 16/32-bit memory alignment for direct-register users. */
-void sm_dma_copy(SmDma *s, uint8_t *buffer, unsigned items, unsigned width)
+unsigned sm_dma_copy(SmDma *s, uint8_t *buffer, unsigned items, unsigned width)
 {
+    unsigned copied = 0;
     while (items && sm_dma_length(s)) {
         unsigned n = MIN(items, s->reg[NDTR]);
         if (s->stride == width) {
@@ -99,14 +100,22 @@ void sm_dma_copy(SmDma *s, uint8_t *buffer, unsigned items, unsigned width)
         advance(s, n);
         buffer += n * width;
         items -= n;
+        copied += n;
     }
+    return copied;
 }
 
 static bool matches(SmDma *s, SmDevice *peripheral)
 {
     unsigned bank = sm_number(s->controller, "bank", 0);
     if (peripheral->rev == 1) {
-        return !s->basic && sm_number(peripheral, "dma", bank + 1) == bank + 1;
+        int expected_dma = sm_number(peripheral, "dma", -1);
+        if (s->basic || expected_dma != (int)(bank + 1)) {
+            return false;
+        }
+        int primary = sm_number(peripheral, s->tx ? "tx" : "rx", -1);
+        int alternate = sm_number(peripheral, s->tx ? "txAlt" : "rxAlt", -1);
+        return (int)s->channel == primary || (alternate >= 0 && (int)s->channel == alternate);
     }
     unsigned revision = sm_number(peripheral, "mux", 1);
     unsigned request = sm_number(peripheral, s->tx ? "tx" : "rx", -1);
@@ -131,7 +140,7 @@ static void pwm(SmDma *s, SmDevice *timer, unsigned reg)
         uint8_t bytes[4] = { 0 };
         cpu_physical_memory_read(s->address + (n - 1) * s->stride,
                                  bytes, MIN(s->memory_width, s->peripheral_width));
-        sm_timer_write(timer, reg, ldl_le_p(bytes));
+        sm_timer_write(timer, reg, ldl_le_p(bytes), UINT32_MAX);
         advance(s, n);
     }
 }
@@ -220,11 +229,11 @@ static void clear_flags(SmDevice *d, unsigned off, uint32_t value)
     }
 }
 
-void sm_dma_write(SmDevice *d, unsigned off, uint32_t value)
+void sm_dma_write(SmDevice *d, unsigned off, uint32_t data, uint32_t mask)
 {
     if (off < base(d, 0)) {
         if (off >= base(d, 0) / 2) {
-            clear_flags(d, off, value);
+            clear_flags(d, off, data & mask);
         }
         return;
     }
@@ -235,6 +244,7 @@ void sm_dma_write(SmDevice *d, unsigned off, uint32_t value)
     SmDma *s = (SmDma *)d->state + index;
     unsigned field = (off - base(d, index)) / 4;
     uint32_t prev = s->reg[field];
+    uint32_t value = sm_rmw(prev, data, mask);
     s->reg[field] = field == NDTR ? value & 0xffff : value;
     if (field == CR && !(prev & 1) && (value & 1)) {
         if (s->target && s->target->dma[s->tx] == s) {

@@ -3,9 +3,10 @@
 
 namespace sm {
 inline bool validPort(string_view v) {
+    if (v.empty() || v.front() == '0') return false;
     unsigned port = 0;
-    const auto result = std::from_chars(v.data(), v.data()+v.size(), port);
-    return result.ec == std::errc{} && result.ptr == v.data()+v.size() && port <= 65535;
+    const auto result = std::from_chars(v.data(), v.data() + v.size(), port);
+    return result.ec == std::errc{} && result.ptr == v.data() + v.size() && port >= 1 && port <= 65535;
 }
 
 inline bool trustedOrigin(string origin, const Options &opts, bool validateOnly = false) {

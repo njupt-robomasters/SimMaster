@@ -50,28 +50,33 @@ static void exti_update(SmDevice *d)
     sm_irq(d, 6, pending & 0xfc00);
 }
 
-static void exti_write(SmDevice *d, uint32_t offset, uint32_t value)
+static void exti_write(SmDevice *d, uint32_t offset, uint32_t data, uint32_t mask)
 {
     bool v2 = d->rev == 2;
     uint32_t *pending = &SM_REG(d, v2 ? 0x88 : 0x14);
+    uint32_t written = data & mask;
     if (offset == (v2 ? 0x88 : 0x14)) {
-        *pending &= ~value;
+        *pending &= ~written;
     } else if (offset == (v2 ? 8 : 0x10)) {
-        *pending |= value;
+        *pending |= written;
     } else {
-        SM_REG(d, offset) = value;
+        SM_REG(d, offset) = sm_rmw(SM_REG(d, offset), data, mask);
     }
     exti_update(d);
 }
 
-static void gpio_write(SmDevice *d, uint32_t offset, uint32_t value)
+static void gpio_write(SmDevice *d, uint32_t offset, uint32_t data, uint32_t mask)
 {
     uint32_t prev = SM_REG(d, 0x14);
+    uint32_t value;
     if (offset == 0x18) {
-        value = ((prev & ~(value >> 16)) | value) & 0xffff;
+        uint32_t written = data & mask;
+        value = ((prev & ~(written >> 16)) | (written & 0xffff)) & 0xffff;
     } else if (offset != 0x14) {
-        SM_REG(d, offset) = value;
+        SM_REG(d, offset) = sm_rmw(SM_REG(d, offset), data, mask);
         return;
+    } else {
+        value = sm_rmw(prev, data, mask) & 0xffff;
     }
     SM_REG(d, 0x10) = SM_REG(d, 0x14) = value & 0xffff;
     sm_imu_select(d, value);
@@ -146,17 +151,16 @@ uint32_t sm_peripheral_read(SmDevice *d, uint32_t offset)
 void sm_peripheral_write(SmDevice *d, uint32_t offset, uint32_t data, uint32_t mask)
 {
     uint32_t *reg = &SM_REG(d, offset);
-    uint32_t value = (*reg & ~mask) | (data & mask);
     switch (d->kind) {
-    case SM_EXTI: exti_write(d, offset, value); break;
-    case SM_GPIO: gpio_write(d, offset, value); break;
-    case SM_SPI: sm_spi_write(d, offset, value); break;
-    case SM_FDCAN: case SM_CAN: sm_can_write(d, offset, value); break;
-    case SM_DMA: case SM_BDMA: sm_dma_write(d, offset, value); break;
-    case SM_UART: sm_serial_write(d, offset, value); break;
-    case SM_OTG: sm_usb_write(d, offset, value); break;
-    case SM_FLASH: case SM_OCTOSPI: sm_storage_write(d, offset, value); break;
-    case SM_TIMER: sm_timer_write(d, offset, value); break;
-    default: *reg = value; break;
+    case SM_EXTI: exti_write(d, offset, data, mask); break;
+    case SM_GPIO: gpio_write(d, offset, data, mask); break;
+    case SM_SPI: sm_spi_write(d, offset, data, mask); break;
+    case SM_FDCAN: case SM_CAN: sm_can_write(d, offset, data, mask); break;
+    case SM_DMA: case SM_BDMA: sm_dma_write(d, offset, data, mask); break;
+    case SM_UART: sm_serial_write(d, offset, data, mask); break;
+    case SM_OTG: sm_usb_write(d, offset, data, mask); break;
+    case SM_FLASH: case SM_OCTOSPI: sm_storage_write(d, offset, data, mask); break;
+    case SM_TIMER: sm_timer_write(d, offset, data, mask); break;
+    default: *reg = sm_rmw(*reg, data, mask); break;
     }
 }

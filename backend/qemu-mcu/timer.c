@@ -209,10 +209,11 @@ uint32_t sm_timer_read(SmDevice *d, uint32_t offset)
     return SM_REG(d, offset);
 }
 
-void sm_timer_write(SmDevice *d, uint32_t offset, uint32_t value)
+void sm_timer_write(SmDevice *d, uint32_t offset, uint32_t data, uint32_t mask)
 {
     SmTimer *t = d->state;
     uint32_t cr = SM_REG(d, TIM_CR1);
+    uint32_t value = sm_rmw(SM_REG(d, offset), data, mask);
     if (offset >= TIM_CCR1 && offset <= TIM_CCR4) {
         SM_REG(d, offset) = value & t->mask;
         return;
@@ -244,14 +245,14 @@ void sm_timer_write(SmDevice *d, uint32_t offset, uint32_t value)
         }
         break;
     case TIM_SR:
-        SM_REG(d, TIM_SR) &= value;
+        SM_REG(d, TIM_SR) &= (data | ~mask);
         break;
     case TIM_CNT:
         t->stamp = input_clock(t);
         SM_REG(d, TIM_CNT) = value & t->mask;
         break;
     case TIM_EGR:
-        if (value & TIM_UG) {
+        if ((data & mask) & TIM_UG) {
             if (!(cr & TIM_UDIS)) {
                 latch(d);
                 if (!(cr & TIM_URS)) {

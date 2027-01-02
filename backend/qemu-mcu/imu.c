@@ -11,7 +11,6 @@ typedef struct {
     uint8_t fifo[16];
     unsigned head, count, remaining;
     bool sensor, data_read;
-    SmSpiSink sink;
 } Spi;
 
 void sm_imu_select(SmDevice *port, unsigned output)
@@ -72,7 +71,7 @@ void sm_spi_reset(SmDevice *d)
         d->state = g_new0(Spi, 1);
     }
     Spi *s = d->state;
-    *s = (Spi) { .sensor = qdict_haskey(d->spec, "sensor"), .sink = s->sink };
+    *s = (Spi) { .sensor = qdict_haskey(d->spec, "sensor") };
     if (s->sensor) {
         memset(&bmi, 0, sizeof(bmi));
     }
@@ -93,14 +92,6 @@ static void spi_irq(SmDevice *d)
         uint32_t flags = SM_REG(d, 0x14) | 2 | (s->count ? 5 : 0);
         sm_irq(d, 0, flags & SM_REG(d, 0x10));
     }
-}
-
-/* The sink receives one complete TX buffer, for example an encoded LED
- * strip. It is deliberately independent of the optional SPI sensor. */
-void sm_spi_set_sink(SmDevice *d, SmSpiSink sink)
-{
-    Spi *s = d->state;
-    s->sink = sink;
 }
 
 static unsigned frame_bytes(SmDevice *d)
@@ -150,9 +141,6 @@ void sm_spi_dma(SmDevice *d)
     g_autofree uint8_t *buf = g_malloc0(size + 4);
     if (ntx) {
         sm_dma_copy(tx, buf, DIV_ROUND_UP(size, tw), tw);
-        if (s->sink) {
-            s->sink(d, buf, size);
-        }
     } else {
         memset(buf, 0xff, size);
     }
@@ -206,15 +194,17 @@ uint32_t sm_spi_read(SmDevice *d, uint32_t offset)
     return value;
 }
 
-void sm_spi_write(SmDevice *d, uint32_t offset, uint32_t value)
+void sm_spi_write(SmDevice *d, uint32_t offset, uint32_t data, uint32_t mask)
 {
     Spi *s = d->state;
     bool v2 = d->rev == 2;
+    uint32_t written = data & mask;
     if (offset == (v2 ? 0x20 : 0x0c)) {
         bool receive = !v2 || !(SM_REG(d, 0x0c) & (3u << 17));
         unsigned bytes = v2 ? d->width : frame_bytes(d);
+        uint32_t raw = written >> (8 * d->byte_off);
         for (unsigned i = 0; i < bytes; ++i) {
-            uint8_t b = s->sensor ? transfer(value >> (8 * i)) : 0xff;
+            uint8_t b = s->sensor ? transfer(raw >> (8 * i)) : 0xff;
             if (receive && s->count < (v2 ? 16 : 2)) {
                 s->fifo[(s->head + s->count++) & 15] = b;
             } else if (receive) {
@@ -224,8 +214,9 @@ void sm_spi_write(SmDevice *d, uint32_t offset, uint32_t value)
         transferred(d, DIV_ROUND_UP(bytes, frame_bytes(d)));
         s->data_read = false;
     } else if (v2 && offset == 0x18) {
-        SM_REG(d, 0x14) &= ~value;
+        SM_REG(d, 0x14) &= ~written;
     } else {
+        uint32_t value = sm_rmw(SM_REG(d, offset), data, mask);
         SM_REG(d, offset) = value;
         if (v2 && offset == 0 && (value & 0x200)) {
             s->remaining = SM_REG(d, 4) & 0xffff;

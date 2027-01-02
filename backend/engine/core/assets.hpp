@@ -18,6 +18,7 @@ class Assets {
     };
     Plan validate(const Json &body) const;
     fs::path assemble(const Plan &plan);
+    void pruneUnusedViewsLocked();
 public:
     static constexpr size_t maxArchive = 128 << 20;
     using Authorize = std::function<void()>;

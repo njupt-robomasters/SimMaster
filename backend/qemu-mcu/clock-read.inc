@@ -39,6 +39,7 @@ static int sm_clock_remaining(uintptr_t ra)
 
 int64_t sm_clock_ns(CPUState *cpu, uintptr_t ra)
 {
+    assert(cpu->cpu_index == 0);
     int remaining = sm_clock_remaining(ra);
     if (remaining < 1) {
         return -1;

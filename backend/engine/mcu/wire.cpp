@@ -105,10 +105,11 @@ Board::Board(const Options &opts, const fs::path &root, const Json &binding) {
     }
     custom = fs::is_regular_file(storage / "firmware.elf");
 }
-Json Board::telemetry(double ratio, bool running, int gdbPort) const {
+Json Board::telemetry(double ratio, bool running, int gdbPort, bool gdbListening, bool gdbAttached) const {
     return {{"boardId", id}, {"boardName", name}, {"role", role}, {"firmwarePath", utf8(custom ? storage / "firmware.elf" : factory)},
         {"running", running && !offline}, {"simSpeedRatio", ratio}, {"mips", budget}, {"gdbPort", gdbPort},
-        {"gdbEnabled", gdbPort != 0}, {"gdbConnected", running && gdbPort != 0}, {"canTxRateHz", txHz}, {"canRxRateHz", rxHz},
+        {"gdbEnabled", gdbPort != 0}, {"gdbListening", gdbListening}, {"gdbAttached", gdbAttached},
+        {"gdbConnected", gdbListening}, {"canTxRateHz", txHz}, {"canRxRateHz", rxHz},
         {"uartTxBytes", txBytes}, {"uartRxBytes", rxBytes}, {"uptimeUs", uptimeUs}, {"userFirmware", custom}};
 }
 Wire::Wire(Board &board, const Options &opts, Log &log) : board(board), lease(board.storage / ".lock") {
@@ -245,7 +246,25 @@ int Wire::select(uint8_t action) {
     send(control, &action, 1);
     int32_t result;
     receive(control, &result, sizeof(result));
-    if (result < 0) throw std::runtime_error("Board rejected SWD operation");
+    if (result < 0) {
+        string reason;
+        try {
+            unsigned length = 0;
+            for (int shift = 0; shift <= 21; shift += 7) {
+                uint8_t ch = 0;
+                receive(control, &ch, 1);
+                length |= unsigned(ch & 127) << shift;
+                if (ch < 128) {
+                    if (length <= 4096) {
+                        reason.resize(length);
+                        if (length) receive(control, reason.data(), length);
+                    }
+                    break;
+                }
+            }
+        } catch (...) {}
+        throw std::runtime_error(reason.empty() ? "Board rejected SWD operation" : "Board rejected SWD operation: " + reason);
+    }
     if (action >= 128 && action != 255) board.uptimeUs = 0;
     return result;
 }

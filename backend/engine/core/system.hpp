@@ -30,7 +30,7 @@ struct LanScope {
     bool contains(uint32_t ip) const { return (ip & mask) == network; }
 };
 Strings lanAddresses(const LanScope &scope);
-void atomicWrite(const fs::path &target, string_view bytes);
+void atomicWrite(const fs::path &target, string_view bytes, std::optional<fs::perms> perms = std::nullopt);
 
 struct FileBusy : std::runtime_error {
     using std::runtime_error::runtime_error;
@@ -58,6 +58,6 @@ struct Options : ServerSettings {
     bool ephemeralSensors = false, isolated = false, dryRun = false, protocolRegistered = false;
     string token;
     bool canEnableLan() const { return !embedded && !loopbackOnly && !lanScope.loopback(); }
-    explicit Options(const Strings &args);
+    explicit Options(const Strings &args, std::istream &input = std::cin);
 };
 } // namespace sm

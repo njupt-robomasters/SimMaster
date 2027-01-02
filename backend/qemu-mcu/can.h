@@ -12,5 +12,5 @@ typedef struct {
 void sm_can_send(SmDevice *d, const SmFrame *frame);
 void sm_bx_receive(SmDevice *dev, const SmFrame *frame);
 void sm_mcan_receive(SmDevice *dev, const SmFrame *frame);
-void sm_mcan_write(SmDevice *dev, unsigned off, uint32_t value);
+void sm_mcan_write(SmDevice *dev, unsigned off, uint32_t data, uint32_t mask);
 #endif

@@ -6,6 +6,6 @@
 
 void sm_timer_reset(SmDevice *dev);
 uint32_t sm_timer_read(SmDevice *dev, uint32_t offset);
-void sm_timer_write(SmDevice *dev, uint32_t offset, uint32_t value);
+void sm_timer_write(SmDevice *dev, uint32_t offset, uint32_t data, uint32_t mask);
 
 #endif

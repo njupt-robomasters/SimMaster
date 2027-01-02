@@ -72,34 +72,48 @@ void Metrics::sample(const std::vector<int> &children) {
     next = Clock::now()+750ms;
 }
 void Metrics::append(Json &data) const {
-    if (cpu >= 0) for (auto key : {"systemCpuPct","hostCpuPct","cpuUsagePct"}) data[key] = cpu;
+    if (cpu >= 0) data["systemCpuPct"] = cpu;
     data["memoryMb"] = memory;
 }
 bool debugConnected(const std::set<int> &ports, [[maybe_unused]] const std::vector<int> &processes) {
     if (ports.empty()) return false;
 #ifdef _WIN32
     ULONG size = 0;
-    GetTcpTable(nullptr,&size,FALSE);
-    Bytes data(size);
-    auto table = reinterpret_cast<MIB_TCPTABLE *>(data.data());
-    if (GetTcpTable(table,&size,FALSE) != NO_ERROR) return true;
-    for (DWORD i = 0; i < table->dwNumEntries; ++i) {
-        auto &row = table->table[i];
-        if (row.dwState == MIB_TCP_STATE_ESTAB && ports.contains(ntohs(u_short(row.dwLocalPort)))) return true;
+    GetTcpTable(nullptr, &size, FALSE);
+    for (int attempt = 0; attempt < 4; ++attempt) {
+        Bytes data(size + 4096);
+        ULONG capacity = static_cast<ULONG>(data.size());
+        auto table = reinterpret_cast<MIB_TCPTABLE *>(data.data());
+        const DWORD status = GetTcpTable(table, &capacity, FALSE);
+        if (status == ERROR_INSUFFICIENT_BUFFER) {
+            size = capacity;
+            continue;
+        }
+        if (status != NO_ERROR) return false;
+        for (DWORD i = 0; i < table->dwNumEntries; ++i) {
+            const auto &row = table->table[i];
+            if (row.dwState == MIB_TCP_STATE_ESTAB && ports.contains(ntohs(u_short(row.dwLocalPort)))) return true;
+        }
+        return false;
     }
+    return false;
 #elif defined(__linux__)
-    std::ifstream file("/proc/net/tcp");
-    if (!file) return true;
-    string line;
-    while (std::getline(file,line)) {
-        std::istringstream row(line);
-        string index, local, peer, state;
-        if (!(row >> index >> local >> peer >> state) || state != "01") continue;
-        int port = 0;
-        auto pos = local.find(':');
-        if (pos != local.npos) std::from_chars(local.data()+pos+1,local.data()+local.size(),port,16);
-        if (ports.contains(port)) return true;
-    }
+    auto scan = [&](const char *path) {
+        std::ifstream file(path);
+        if (!file) return false;
+        string line;
+        while (std::getline(file, line)) {
+            std::istringstream row(line);
+            string index, local, peer, state;
+            if (!(row >> index >> local >> peer >> state) || state != "01") continue;
+            int port = 0;
+            const auto pos = local.rfind(':');
+            if (pos != local.npos) std::from_chars(local.data() + pos + 1, local.data() + local.size(), port, 16);
+            if (ports.contains(port)) return true;
+        }
+        return false;
+    };
+    return scan("/proc/net/tcp") || scan("/proc/net/tcp6");
 #else
     // GDB belongs to the proxy and FastTcl belongs to the selected QEMU.
     for (auto pid : processes) {
@@ -114,6 +128,7 @@ bool debugConnected(const std::set<int> &ports, [[maybe_unused]] const std::vect
             socket_fdinfo info{};
             if (proc_pidfdinfo(pid, file.proc_fd, PROC_PIDFDSOCKETINFO, &info, sizeof(info)) != sizeof(info)) continue;
             if (info.psi.soi_kind != SOCKINFO_TCP) continue;
+            if (info.psi.soi_proto.pri_tcp.tcpsi_state != TSI_S_ESTABLISHED) continue;
             const auto &tcp = info.psi.soi_proto.pri_tcp.tcpsi_ini;
             if (tcp.insi_fport && ports.contains(ntohs(uint16_t(tcp.insi_lport)))) return true;
         }

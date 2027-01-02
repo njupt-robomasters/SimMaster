@@ -42,8 +42,13 @@ std::wstring quoteWindowsArg(const std::wstring &word) {
     return result.append(backslashes * 2, '\\') + L'"';
 }
 namespace {
+struct CaseInsensitiveLess {
+    bool operator()(const std::wstring &a, const std::wstring &b) const {
+        return CompareStringOrdinal(a.data(), int(a.size()), b.data(), int(b.size()), TRUE) == CSTR_LESS_THAN;
+    }
+};
 std::wstring environment(const Child::Env &extra) {
-    std::map<std::wstring, std::wstring> values;
+    std::map<std::wstring, std::wstring, CaseInsensitiveLess> values;
     LPWCH env = GetEnvironmentStringsW();
     for (auto p = env; p && *p; p += wcslen(p) + 1) {
         std::wstring entry(p);
@@ -54,14 +59,39 @@ std::wstring environment(const Child::Env &extra) {
     for (auto &[key, value] : extra) values[pathOf(key).wstring()] = pathOf(value).wstring();
     std::wstring result;
     for (auto &[key, value] : values) result += key + L'=' + value + L'\0';
+    // CREATE_UNICODE_ENVIRONMENT requires a double-NUL terminator even when empty.
+    if (result.empty()) result.push_back(L'\0');
+    result.push_back(L'\0');
     return result;
 }
+struct AttributeList {
+    std::vector<uint8_t> storage;
+    LPPROC_THREAD_ATTRIBUTE_LIST list = nullptr;
+    explicit AttributeList(DWORD count) {
+        SIZE_T bytes = 0;
+        InitializeProcThreadAttributeList(nullptr, count, 0, &bytes);
+        storage.resize(bytes);
+        list = reinterpret_cast<LPPROC_THREAD_ATTRIBUTE_LIST>(storage.data());
+        if (!InitializeProcThreadAttributeList(list, count, 0, &bytes)) {
+            list = nullptr;
+            throw std::runtime_error("Cannot initialize child attribute list");
+        }
+    }
+    AttributeList(const AttributeList &) = delete;
+    ~AttributeList() { if (list) DeleteProcThreadAttributeList(list); }
+};
 }
 struct Child::Native {
     Handle process, job, input, output;
+    std::atomic<bool> stopReader{false};
     size_t read(char *ptr, int size) {
+        if (stopReader.load(std::memory_order_acquire)) return 0;
         DWORD count = 0;
         return ReadFile(output.h, ptr, size, &count, nullptr) ? count : 0;
+    }
+    void cancelRead() {
+        stopReader.store(true, std::memory_order_release);
+        if (output.h) CancelIoEx(output.h, nullptr);
     }
 };
 #else
@@ -122,15 +152,21 @@ Child::Child(const fs::path &executable, const Strings &args, const Env &extra, 
     std::wstring command = quoteWindowsArg(executable.wstring());
     for (auto &arg : args) command += L' ' + quoteWindowsArg(pathOf(arg).wstring());
     auto env = environment(extra);
-    STARTUPINFOW start{};
-    start.cb = sizeof(start);
-    start.dwFlags = STARTF_USESTDHANDLES;
-    start.hStdInput = in.h;
-    start.hStdOutput = start.hStdError = out.h;
+    HANDLE inherited[2]{in.h, out.h};
+    AttributeList attributes(1);
+    if (!UpdateProcThreadAttribute(attributes.list, 0, PROC_THREAD_ATTRIBUTE_HANDLE_LIST,
+                                   inherited, sizeof(inherited), nullptr, nullptr))
+        throw std::runtime_error("Cannot constrain child handles");
+    STARTUPINFOEXW start{};
+    start.StartupInfo.cb = sizeof(start);
+    start.StartupInfo.dwFlags = STARTF_USESTDHANDLES;
+    start.StartupInfo.hStdInput = in.h;
+    start.StartupInfo.hStdOutput = start.StartupInfo.hStdError = out.h;
+    start.lpAttributeList = attributes.list;
     PROCESS_INFORMATION proc{};
     if (!CreateProcessW(executable.c_str(), command.data(), nullptr, nullptr, TRUE,
-                        CREATE_NO_WINDOW | CREATE_SUSPENDED | CREATE_UNICODE_ENVIRONMENT,
-                        env.data(), nullptr, &start, &proc))
+                        CREATE_NO_WINDOW | CREATE_SUSPENDED | CREATE_UNICODE_ENVIRONMENT | EXTENDED_STARTUPINFO_PRESENT,
+                        env.data(), nullptr, &start.StartupInfo, &proc))
         throw std::runtime_error("Cannot start " + utf8(executable) + " (" + to_string(GetLastError()) + ")");
     native->process.h = proc.hProcess;
     thread.h = proc.hThread;
@@ -171,9 +207,17 @@ Child::Child(const fs::path &executable, const Strings &args, const Env &extra, 
         if (prctl(PR_SET_PDEATHSIG, SIGKILL) || getppid() != parent) _exit(127);
 #endif
         setpgid(0, 0);
-        dup2(in.fd, STDIN_FILENO);
-        dup2(out.fd, STDOUT_FILENO);
-        dup2(out.fd, STDERR_FILENO);
+        auto dupTo = [](int src, int dst) {
+            if (src == dst) {
+                int flags = fcntl(dst, F_GETFD);
+                if (flags >= 0) fcntl(dst, F_SETFD, flags & ~FD_CLOEXEC);
+            } else {
+                while (dup2(src, dst) < 0 && errno == EINTR) {}
+            }
+        };
+        dupTo(in.fd, STDIN_FILENO);
+        dupTo(out.fd, STDOUT_FILENO);
+        dupTo(out.fd, STDERR_FILENO);
         execve(argv[0], argv.data(), env.data());
         _exit(127);
     }
@@ -217,6 +261,14 @@ bool Child::running() {
     return false;
 }
 void Child::closeInput() { native->input.close(); }
+void Child::terminate() {
+    closeInput();
+#ifdef _WIN32
+    if (native->job.h) TerminateJobObject(native->job.h, 1);
+#else
+    if (id > 0) kill(-id, SIGKILL);
+#endif
+}
 bool Child::wait(std::chrono::milliseconds timeout) {
     const auto deadline = Clock::now() + timeout;
     while (running()) {
@@ -233,13 +285,11 @@ string Child::tail() {
 Child::~Child() {
     closeInput();
     if (!wait(500ms)) {
-#ifdef _WIN32
-        TerminateJobObject(native->job.h, 1);
-#else
-        kill(-id, SIGKILL);
-#endif
+        terminate();
         if (!wait(2s)) {
-#ifndef _WIN32
+#ifdef _WIN32
+            native->cancelRead();
+#else
             native->stopReader.store(true, std::memory_order_relaxed);
 #endif
         }

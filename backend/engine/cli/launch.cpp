@@ -1,5 +1,6 @@
 #include "launch.hpp"
 #include <cerrno>
+#include <cstdlib>
 #include <stdexcept>
 #include <string>
 #include <system_error>
@@ -10,6 +11,7 @@
 #else
 #include <fcntl.h>
 #include <spawn.h>
+#include <sys/stat.h>
 #include <sys/wait.h>
 #include <thread>
 #include <unistd.h>
@@ -23,6 +25,13 @@ extern char **environ;
 namespace sm::cli {
 #ifdef _WIN32
 bool desktopLaunch() {
+    if (const char *ci = std::getenv("CI"); ci && *ci) return false;
+    for (DWORD id : {STD_INPUT_HANDLE, STD_OUTPUT_HANDLE, STD_ERROR_HANDLE}) {
+        HANDLE h = GetStdHandle(id);
+        if (!h || h == INVALID_HANDLE_VALUE) continue;
+        DWORD type = GetFileType(h);
+        if (type == FILE_TYPE_PIPE || type == FILE_TYPE_DISK) return false;
+    }
     // Explorer creates a new console for a console-subsystem executable. A
     // command processor in the same console, however, owns an interactive CLI.
     DWORD ids[2]{};
@@ -56,7 +65,18 @@ void openWebPage() {
 }
 #else
 bool desktopLaunch() {
-    return !isatty(STDIN_FILENO) && !isatty(STDOUT_FILENO) && !isatty(STDERR_FILENO);
+    if (isatty(STDIN_FILENO) || isatty(STDOUT_FILENO) || isatty(STDERR_FILENO)) return false;
+    if (const char *ci = std::getenv("CI"); ci && *ci) return false;
+#ifndef __APPLE__
+    const char *display = std::getenv("DISPLAY");
+    const char *wayland = std::getenv("WAYLAND_DISPLAY");
+    if ((!display || !*display) && (!wayland || !*wayland)) return false;
+#endif
+    for (int fd : {STDIN_FILENO, STDOUT_FILENO, STDERR_FILENO}) {
+        struct stat st{};
+        if (fstat(fd, &st) == 0 && (S_ISFIFO(st.st_mode) || S_ISREG(st.st_mode))) return false;
+    }
+    return true;
 }
 
 void backgroundLaunch() {

@@ -1,8 +1,5 @@
-#include "entry.hpp"
-#include "config.hpp"
-#include "doctor.hpp"
+#include "cli.hpp"
 #include "launch.hpp"
-#include "registration.hpp"
 #include "sensors/usbip_cli.hpp"
 #include "engine_version.hpp"
 
@@ -29,13 +26,19 @@ int help() {
   --config-dir DIR            配置目录，默认引擎旁的 user_data
   --cache-dir DIR  --log-dir DIR  --assets-dir DIR  --qemu-dir DIR  --render-path FILE
   --loopback-only             限本机，禁用局域网和外设自动挂载
-  --ephemeral-sensors  --exit-on-stdin-eof  --headless  --session-token HEX
+  --ephemeral-sensors  --exit-on-stdin-eof  --headless
+  --session-token HEX         指定 64 位十六进制内嵌会话令牌
+  --session-token-stdin       从标准输入首行读取 64 位十六进制内嵌会话令牌
 
 网页自动检测 127.0.0.1:18740–18744，其他端口请手动连接。
 内嵌、无头、测试模式和 --port 0 忽略保存的配置。
 双击启动会注册引擎并打开 SimMaster 网页。网页唤起只启动引擎。
 )";
     return 0;
+}
+
+bool wantsHelp(const Strings &args) {
+    return args.size() == 2 && (args[1] == "--help" || args[1] == "-h");
 }
 
 void onlyCommand(const Strings &args) {
@@ -64,25 +67,39 @@ int dispatchEngine(const Strings &args) {
         onlyCommand(args);
         return help();
     }
-    if (command == "register" || command == "--register" || command == "unregister" || command == "--unregister") {
-        onlyCommand(args);
-        if (command == "register" || command == "--register") {
-            registerEngine();
-            std::cout << "已注册 SimMaster.Engine\n";
-        } else {
-            unregisterEngine();
-            std::cout << "已移除 SimMaster.Engine 注册\n";
+    if (command == "register" || command == "--register") {
+        if (wantsHelp(args)) {
+            std::cout << "SimMaster.Engine register\n\n  为当前用户注册 simmaster-engine://launch 协议处理器。\n";
+            return 0;
         }
+        onlyCommand(args);
+        registerEngine();
+        std::cout << "已注册 SimMaster.Engine\n";
+        return 0;
+    }
+    if (command == "unregister" || command == "--unregister") {
+        if (wantsHelp(args)) {
+            std::cout << "SimMaster.Engine unregister\n\n  移除当前用户的 simmaster-engine://launch 协议处理器。\n";
+            return 0;
+        }
+        onlyCommand(args);
+        unregisterEngine();
+        std::cout << "已移除 SimMaster.Engine 注册\n";
         return 0;
     }
     auto rest = [&] { return Strings(args.begin() + 1, args.end()); };
     if (command == "doctor" || command == "check") return runDoctor(rest());
     if (command == "usbip") return sensors::runUsbip(rest());
     if (command == "configure") {
+        if (wantsHelp(args)) {
+            std::cout << "SimMaster.Engine configure [--config-dir DIR]\n\n"
+                      << "  交互设置默认端口、空闲退出时间、局域网网卡和外设自动挂载。\n";
+            return 0;
+        }
         configure(rest(), std::cin, std::cout);
         return 0;
     }
-    if (command == "serve" && args.size() == 2 && (args[1] == "--help" || args[1] == "-h")) return help();
+    if (command == "serve" && wantsHelp(args)) return help();
     Options opts(command == "serve" ? rest() : args);
     if (opts.dryRun) {
         std::cout << effectiveSettings(opts).dump(2) << '\n';
