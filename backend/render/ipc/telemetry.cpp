@@ -18,7 +18,8 @@ void FrameTelemetry::finish(Clock::time_point start, IHostedRenderer &renderer, 
     if (elapsed < .5 && count < intervals.size()) return;
     std::sort(intervals.begin(), intervals.begin() + count);
     const auto p99 = intervals[(count - 1) * 99 / 100];
-    json::Object stats{{"fps", count / elapsed}, {"renderWorkMs", workMs / count},
+    const double safeElapsed = std::max(elapsed, 1.e-6);
+    json::Object stats{{"fps", count / safeElapsed}, {"renderWorkMs", workMs / count},
                        {"frameIntervalP95Ms", intervals[(count - 1) * 95 / 100]},
                        {"frameIntervalP99Ms", p99}, {"onePercentLowFps", 1000. / std::max(p99, .1)}};
     const auto load = renderer.loadSample();

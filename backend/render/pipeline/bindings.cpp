@@ -86,20 +86,9 @@ void Scene::Impl::bindCoreMaterials() {
 }
 
 void Scene::Impl::clearAllMaterialPassBindings(bool includeCore) {
-    auto clearOne = [&](MaterialBindings &mb) {
-        if (includeCore) mb.materials.clear();
-        mb.shadowMaterials.clear();
-        mb.depthMaterials.clear();
-        mb.depthPreMaterials.clear();
-        mb.depthPreCutoutMaterials.clear();
-        mb.cadMaterials.clear();
-        mb.forwardMaterials.clear();
-        mb.tracedMaterials[0].clear();
-        mb.tracedMaterials[1].clear();
-    };
-    clearOne(venueBindings);
-    clearOne(robotBindings);
-    for (auto &[_, entry] : arenaCache) clearOne(entry->bindings);
+    venueBindings.clearPassBindings(includeCore);
+    robotBindings.clearPassBindings(includeCore);
+    for (auto &[_, entry] : arenaCache) entry->bindings.clearPassBindings(includeCore);
 }
 
 void Scene::Impl::ensureVertexOnlyBindings(Pass &pass, MaterialBindings &mb,
@@ -122,6 +111,41 @@ void Scene::Impl::ensureDepthOnly() {
     ensureVertexOnlyBindings(depthOnly, active->bindings, active->bindings.depthMaterials);
     if (shared.venue.loaded) ensureVertexOnlyBindings(depthOnly, venueBindings, venueBindings.depthMaterials);
     if (shared.robot.robot.loaded) ensureVertexOnlyBindings(depthOnly, robotBindings, robotBindings.depthMaterials);
+}
+
+void Scene::Impl::ensureGeometryRt() {
+    if (!geometryRt.pipeline) {
+        geometryRt = make("GeometryVS", "GeometryRtPS", kGbufFormats, 5, true, true);
+    }
+    auto bindRtSet = [&](const std::vector<Material> &srcMats,
+                         const std::vector<RefCntAutoPtr<ITexture>> &srcTex,
+                         MaterialBindings &mb) {
+        if (!mb.rtMaterials.empty() || srcMats.empty()) return;
+        mb.rtMaterials.reserve(srcMats.size());
+        for (size_t i = 0; i < srcMats.size(); ++i) {
+            const auto &m = srcMats[i];
+            bind(geometryRt);
+            setResource(geometryRt.resources, "Surface", mb.materialBuffers[i], SHADER_TYPE_VERTEX);
+            setResource(geometryRt.resources, "Surface", mb.materialBuffers[i]);
+            setResource(geometryRt.resources, "BaseMap", srvOf(srcTex[m.maps[0]]));
+            setResource(geometryRt.resources, "NormalMap", srvOf(srcTex[m.maps[1]]));
+            setResource(geometryRt.resources, "MrMap", srvOf(srcTex[m.maps[2]]));
+            mb.rtMaterials.push_back(geometryRt.resources);
+        }
+    };
+    auto &arena = activeArena();
+    bindRtSet(arena.materials, arena.textures, active->bindings);
+    if (shared.venue.loaded) bindRtSet(shared.venue.materials, shared.venue.textures, venueBindings);
+    if (shared.robot.robot.loaded) bindRtSet(shared.robot.materials, shared.robot.textures, robotBindings);
+}
+
+ITexture *Scene::Impl::activeShadowTexture() {
+    if (parent && activeArena().arenaId != "lab_flat" && parent->shadow) return parent->shadow.RawPtr();
+    if (!shadow) {
+        shadow = texture("Light depth", shadowSize, shadowSize, TEX_FORMAT_D32_FLOAT,
+                         BIND_DEPTH_STENCIL | BIND_SHADER_RESOURCE);
+    }
+    return shadow.RawPtr();
 }
 
 void Scene::Impl::ensureShadowPass() {
@@ -162,13 +186,14 @@ void Scene::Impl::ensureDepthPrePass(unsigned samples) {
         if (!depthPreCutout.pipeline)
             depthPreCutout = make("GeometryVS", "CutoutDepthPS", nullptr, 0, true, true, false, samples, false);
         if (active->bindings.depthPreCutoutMaterials.empty()) {
-            active->bindings.depthPreCutoutMaterials.reserve(arena.materials.size());
+            active->bindings.depthPreCutoutMaterials.resize(arena.materials.size());
             for (size_t i = 0; i < arena.materials.size(); ++i) {
+                if (!arena.materials[i].alphaCutout) continue;
                 bind(depthPreCutout);
                 setResource(depthPreCutout.resources, "Surface", active->bindings.materialBuffers[i], SHADER_TYPE_VERTEX);
                 setResource(depthPreCutout.resources, "Surface", active->bindings.materialBuffers[i]);
                 setResource(depthPreCutout.resources, "BaseMap", srvOf(arena.textures[arena.materials[i].maps[0]]));
-                active->bindings.depthPreCutoutMaterials.push_back(depthPreCutout.resources);
+                active->bindings.depthPreCutoutMaterials[i] = depthPreCutout.resources;
             }
         }
     }
@@ -221,7 +246,7 @@ void Scene::Impl::ensureLightPassFor(const std::vector<Material> &srcMats,
         bindSurface(light.resources, cb, m, srcTex);
         mb.forwardMaterials.push_back(light.resources);
     }
-    if (gbuf[2]) bindForwardInputsFor(mb);
+    if (gbuf[2] || meter) bindForwardInputsFor(mb);
 }
 
 void Scene::Impl::ensureLightPass() {
@@ -236,15 +261,19 @@ void Scene::Impl::ensureLightPass() {
 }
 
 void Scene::Impl::bindForwardInputsFor(MaterialBindings &mb) {
-    ITexture *aoTex = ssaoFiltered ? ssaoFiltered.RawPtr() : gbuf[1].RawPtr();
+    ITexture *fallback = gbuf[1] ? gbuf[1].RawPtr() : meter.RawPtr();
+    ITexture *depthTex = gbuf[2] ? gbuf[2].RawPtr() : meter.RawPtr();
+    ITexture *aoTex = ssaoFiltered ? ssaoFiltered.RawPtr() : fallback;
+    ITexture *shadowTex = activeShadowTexture();
+    ITexture *reflTex = courtReflection ? courtReflection.RawPtr() : meter.RawPtr();
     for (auto &binding : mb.forwardMaterials) {
-        setResource(binding, "Normals", srvOf(gbuf[1]));
-        setResource(binding, "DepthZ", srvOf(gbuf[2]));
+        setResource(binding, "Normals", srvOf(fallback));
+        setResource(binding, "DepthZ", srvOf(depthTex));
         setResource(binding, "Environment", srvOf(shared.environment));
-        setResource(binding, "Shadow", srvOf(shadow));
-        setResource(binding, "CourtReflection", srvOf(courtReflection));
+        setResource(binding, "Shadow", srvOf(shadowTex));
+        setResource(binding, "CourtReflection", srvOf(reflTex));
         setResource(binding, "SsaoMap", srvOf(aoTex));
-        bindRasterSignals(binding, gbuf[1]);
+        bindRasterSignals(binding, fallback);
     }
 }
 
@@ -254,15 +283,32 @@ void Scene::Impl::bindForwardInputs() {
     bindForwardInputsFor(robotBindings);
 }
 
+void Scene::Impl::rebindCourtReflection() {
+    ITexture *reflTex = courtReflection ? courtReflection.RawPtr() : meter.RawPtr();
+    auto update = [&](MaterialBindings &mb) {
+        for (auto &b : mb.forwardMaterials) setResource(b, "CourtReflection", srvOf(reflTex));
+        for (auto &slot : mb.tracedMaterials)
+            for (auto &b : slot) setResource(b, "CourtReflection", srvOf(reflTex));
+    };
+    update(active->bindings);
+    update(venueBindings);
+    update(robotBindings);
+    if (rasterDeferred.resources) setResource(rasterDeferred.resources, "CourtReflection", srvOf(reflTex));
+    for (auto &d : deferred)
+        if (d.resources) setResource(d.resources, "CourtReflection", srvOf(reflTex));
+}
+
 void Scene::Impl::prepareDeferred(Pass &lighting) {
     const auto format = TEX_FORMAT_RGBA16_FLOAT;
     ITexture *aoTex = ssaoFiltered ? ssaoFiltered.RawPtr() : gbuf[1].RawPtr();
+    ITexture *shadowTex = activeShadowTexture();
+    ITexture *reflTex = courtReflection ? courtReflection.RawPtr() : meter.RawPtr();
     lighting = make("FullVS", "DeferredPS", &format, 1, false, false);
     bind(lighting);
     for (unsigned index = 0; index < 5; ++index) setResource(lighting.resources, kGbufNames[index], srvOf(gbuf[index]));
     setResource(lighting.resources, "Environment", srvOf(shared.environment));
-    setResource(lighting.resources, "Shadow", srvOf(shadow));
-    setResource(lighting.resources, "CourtReflection", srvOf(courtReflection));
+    setResource(lighting.resources, "Shadow", srvOf(shadowTex));
+    setResource(lighting.resources, "CourtReflection", srvOf(reflTex));
     setResource(lighting.resources, "SsaoMap", srvOf(aoTex));
 }
 
@@ -294,6 +340,8 @@ void Scene::Impl::ensureTracedMaterialsFor(const std::vector<Material> &srcMats,
                                            const std::vector<RefCntAutoPtr<ITexture>> &srcTex,
                                            MaterialBindings &mb) {
     if ((!mb.tracedMaterials[0].empty() && !mb.tracedMaterials[1].empty()) || srcMats.empty()) return;
+    ITexture *shadowTex = activeShadowTexture();
+    ITexture *reflTex = courtReflection ? courtReflection.RawPtr() : meter.RawPtr();
     for (unsigned slot = 0; slot < mb.tracedMaterials.size(); ++slot) {
         auto &bindings = mb.tracedMaterials[slot];
         bindings.clear();
@@ -306,8 +354,8 @@ void Scene::Impl::ensureTracedMaterialsFor(const std::vector<Material> &srcMats,
             setResource(b, "Normals", srvOf(gbuf[1]));
             setResource(b, "DepthZ", srvOf(gbuf[2]));
             setResource(b, "Environment", srvOf(shared.environment));
-            setResource(b, "Shadow", srvOf(shadow));
-            setResource(b, "CourtReflection", srvOf(courtReflection));
+            setResource(b, "Shadow", srvOf(shadowTex));
+            setResource(b, "CourtReflection", srvOf(reflTex));
             setResource(b, "SsaoMap", srvOf(ssaoFiltered ? ssaoFiltered.RawPtr() : gbuf[1].RawPtr()));
             bindRaySignals(b, signal, raw, guide[slot]);
             bindings.push_back(b);

@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import React, { useEffect, useRef } from 'react';
 import type { MatchSnapshot, TeamSide } from '@/contracts';
 import type { WinReasonInfo } from '../hudUtils';
 import { drawSettlementCrest, PLAQUE_COLOR, type BurstPalette } from './drawSettlementCrest';
@@ -23,6 +23,39 @@ const BURST_STEEL: BurstPalette = {
   shadow: '#253344',
   mist: '#687686',
 };
+
+const PUFF_SPRITE_SIZE = 128;
+const PUFF_SPRITE_CACHE = new Map<string, HTMLCanvasElement | null>();
+
+function getPuffSprite(color: string, isWhite: boolean): HTMLCanvasElement | null {
+  const key = isWhite ? '#WHITE' : color;
+  const cached = PUFF_SPRITE_CACHE.get(key);
+  if (cached !== undefined) return cached;
+  if (typeof document === 'undefined') return null;
+  const off = document.createElement('canvas');
+  off.width = PUFF_SPRITE_SIZE;
+  off.height = PUFF_SPRITE_SIZE;
+  const octx = off.getContext('2d');
+  if (!octx) {
+    PUFF_SPRITE_CACHE.set(key, null);
+    return null;
+  }
+  const half = PUFF_SPRITE_SIZE * 0.5;
+  const g = octx.createRadialGradient(half, half, 0, half, half, half);
+  if (isWhite) {
+    g.addColorStop(0, '#FFFFFF');
+    g.addColorStop(0.24, 'rgba(255,255,255,0.72)');
+    g.addColorStop(1, 'rgba(255,255,255,0)');
+  } else {
+    g.addColorStop(0, color);
+    g.addColorStop(0.48, `${color}96`);
+    g.addColorStop(1, `${color}00`);
+  }
+  octx.fillStyle = g;
+  octx.fillRect(0, 0, PUFF_SPRITE_SIZE, PUFF_SPRITE_SIZE);
+  PUFF_SPRITE_CACHE.set(key, off);
+  return off;
+}
 
 function getOutcomeMeta(
   winnerTeam: 0 | 1 | 2,
@@ -54,16 +87,23 @@ function drawMist(ctx: CanvasRenderingContext2D, palette: BurstPalette, elapsedS
   ctx.save();
   ctx.scale(0.2 + 0.8 * expansion, 0.4 + 0.6 * expansion);
 
-  const cloud = ctx.createRadialGradient(0, 0, 20, 0, 0, 1440);
-  cloud.addColorStop(0, palette.mist);
-  cloud.addColorStop(0.48, `${palette.mist}96`);
-  cloud.addColorStop(1, `${palette.mist}00`);
-  ctx.fillStyle = cloud;
-  ctx.beginPath();
-  ctx.ellipse(0, 0, 1440, 710, 0, 0, Math.PI * 2);
-  ctx.fill();
+  const whitePuff = getPuffSprite('#FFFFFF', true);
+  const mistPuff = getPuffSprite(palette.mist, false);
 
-  // 210 golden-angle cloud billows
+  if (mistPuff) {
+    ctx.drawImage(mistPuff, -1440, -710, 2880, 1420);
+  } else {
+    const cloud = ctx.createRadialGradient(0, 0, 20, 0, 0, 1440);
+    cloud.addColorStop(0, palette.mist);
+    cloud.addColorStop(0.48, `${palette.mist}96`);
+    cloud.addColorStop(1, `${palette.mist}00`);
+    ctx.fillStyle = cloud;
+    ctx.beginPath();
+    ctx.ellipse(0, 0, 1440, 710, 0, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // 210 golden-angle cloud billows rendered via pre-baked offscreen sprites (zero per-puff gradients).
   for (let i = 0; i < 210; i++) {
     const a = i * 2.3999632;
     const radius = 200 + ((i * 57) % 590) + elapsedSec * (19 + (i % 32));
@@ -73,20 +113,25 @@ function drawMist(ctx: CanvasRenderingContext2D, palette: BurstPalette, elapsedS
     const op = 0.48 * Math.max(0, Math.min(1, (1000 - radius) / 510));
     if (op <= 0.01) continue;
     ctx.globalAlpha = op;
-    const g = ctx.createRadialGradient(px, py, 0, px, py, sz);
-    if (i % 4 === 0) {
-      g.addColorStop(0, '#FFFFFF');
-      g.addColorStop(0.24, 'rgba(255,255,255,0.72)');
-      g.addColorStop(1, 'rgba(255,255,255,0)');
+    const sprite = i % 4 === 0 ? whitePuff : mistPuff;
+    if (sprite) {
+      ctx.drawImage(sprite, px - sz, py - sz * 0.8, sz * 2, sz * 1.6);
     } else {
-      g.addColorStop(0, palette.mist);
-      g.addColorStop(0.48, `${palette.mist}96`);
-      g.addColorStop(1, `${palette.mist}00`);
+      const g = ctx.createRadialGradient(px, py, 0, px, py, sz);
+      if (i % 4 === 0) {
+        g.addColorStop(0, '#FFFFFF');
+        g.addColorStop(0.24, 'rgba(255,255,255,0.72)');
+        g.addColorStop(1, 'rgba(255,255,255,0)');
+      } else {
+        g.addColorStop(0, palette.mist);
+        g.addColorStop(0.48, `${palette.mist}96`);
+        g.addColorStop(1, `${palette.mist}00`);
+      }
+      ctx.fillStyle = g;
+      ctx.beginPath();
+      ctx.ellipse(px, py, sz, sz * 0.8, 0, 0, Math.PI * 2);
+      ctx.fill();
     }
-    ctx.fillStyle = g;
-    ctx.beginPath();
-    ctx.ellipse(px, py, sz, sz * 0.8, 0, 0, Math.PI * 2);
-    ctx.fill();
   }
 
   // 260 radial white streaks & sparks
@@ -117,14 +162,18 @@ function drawMist(ctx: CanvasRenderingContext2D, palette: BurstPalette, elapsedS
 
   // Horizontal blinding white flare band
   ctx.globalAlpha = 0.85;
-  const flare = ctx.createRadialGradient(0, 0, 0, 0, 0, 1220);
-  flare.addColorStop(0, '#FFFFFF');
-  flare.addColorStop(0.24, 'rgba(255,255,255,0.72)');
-  flare.addColorStop(1, 'rgba(255,255,255,0)');
-  ctx.fillStyle = flare;
-  ctx.beginPath();
-  ctx.ellipse(0, 0, 1220, 32, 0, 0, Math.PI * 2);
-  ctx.fill();
+  if (whitePuff) {
+    ctx.drawImage(whitePuff, -1220, -32, 2440, 64);
+  } else {
+    const flare = ctx.createRadialGradient(0, 0, 0, 0, 0, 1220);
+    flare.addColorStop(0, '#FFFFFF');
+    flare.addColorStop(0.24, 'rgba(255,255,255,0.72)');
+    flare.addColorStop(1, 'rgba(255,255,255,0)');
+    ctx.fillStyle = flare;
+    ctx.beginPath();
+    ctx.ellipse(0, 0, 1220, 32, 0, 0, Math.PI * 2);
+    ctx.fill();
+  }
   ctx.globalAlpha = 1;
   ctx.restore();
 }
@@ -149,50 +198,84 @@ function drawReason(ctx: CanvasRenderingContext2D, reasonZh: string, elapsedSec:
   ctx.globalAlpha = 1;
 }
 
-export function SettlementBurstCanvas({
+export const SettlementBurstCanvas = React.memo(function SettlementBurstCanvas({
   winnerTeam,
   viewerTeam,
   reason,
   elapsedSec,
+  readElapsedSec,
 }: {
   winnerTeam: MatchSnapshot['winnerTeam'];
   viewerTeam: TeamSide;
   reason: WinReasonInfo;
-  elapsedSec: number;
+  /** Static override time (e.g. stageOverride === 1); when omitted, runs internal rAF using `readElapsedSec`. */
+  elapsedSec?: number;
+  readElapsedSec?: () => number;
 }) {
   const { titleZh, palette } = getOutcomeMeta(winnerTeam, viewerTeam, reason.isAborted);
   const reasonZh = reason.labelZh;
   const showWings = !reason.isAborted && winnerTeam !== 0;
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const readElapsedRef = useRef(readElapsedSec);
+  readElapsedRef.current = readElapsedSec;
 
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
-    const dpr = Math.min(window.devicePixelRatio || 1, 2);
-    const cssW = canvas.clientWidth || window.innerWidth;
-    const cssH = canvas.clientHeight || window.innerHeight;
-    canvas.width = Math.max(1, Math.round(cssW * dpr));
-    canvas.height = Math.max(1, Math.round(cssH * dpr));
 
-    const ctx = canvas.getContext('2d');
-    if (!ctx) return;
-    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    ctx.clearRect(0, 0, cssW, cssH);
+    const paint = (tSec: number) => {
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      const cssW = canvas.clientWidth || window.innerWidth;
+      const cssH = canvas.clientHeight || window.innerHeight;
+      const targetW = Math.max(1, Math.round(cssW * dpr));
+      const targetH = Math.max(1, Math.round(cssH * dpr));
+      if (canvas.width !== targetW || canvas.height !== targetH) {
+        canvas.width = targetW;
+        canvas.height = targetH;
+      }
 
-    ctx.fillStyle = '#F5F5F5';
-    ctx.fillRect(0, 0, cssW, cssH);
+      const ctx = canvas.getContext('2d');
+      if (!ctx) return;
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      ctx.clearRect(0, 0, cssW, cssH);
 
-    const scale = Math.min(cssW / 1920, cssH / 1080);
-    if (scale <= 0) return;
+      ctx.fillStyle = '#F5F5F5';
+      ctx.fillRect(0, 0, cssW, cssH);
 
-    ctx.save();
-    ctx.translate(cssW * 0.5, cssH * 0.5 - 28 * scale);
-    ctx.scale(scale, scale);
-    drawMist(ctx, palette, elapsedSec);
-    drawSettlementCrest(ctx, palette, showWings, titleZh, elapsedSec);
-    drawReason(ctx, reasonZh, elapsedSec);
-    ctx.restore();
+      const scale = Math.min(cssW / 1920, cssH / 1080);
+      if (scale <= 0) return;
+
+      ctx.save();
+      ctx.translate(cssW * 0.5, cssH * 0.5 - 28 * scale);
+      ctx.scale(scale, scale);
+      drawMist(ctx, palette, tSec);
+      drawSettlementCrest(ctx, palette, showWings, titleZh, tSec);
+      drawReason(ctx, reasonZh, tSec);
+      ctx.restore();
+    };
+
+    if (elapsedSec !== undefined) {
+      paint(elapsedSec);
+      return;
+    }
+
+    const startMs = performance.now();
+    let rafId = 0;
+    const tick = () => {
+      const t = readElapsedRef.current ? readElapsedRef.current() : (performance.now() - startMs) / 1000;
+      paint(t);
+      if (t < 2.75) {
+        rafId = window.requestAnimationFrame(tick);
+      }
+    };
+    paint(readElapsedRef.current ? readElapsedRef.current() : 0);
+    if (typeof window !== 'undefined' && typeof window.requestAnimationFrame === 'function') {
+      rafId = window.requestAnimationFrame(tick);
+    }
+    return () => {
+      if (rafId) window.cancelAnimationFrame(rafId);
+    };
   }, [elapsedSec, palette, reasonZh, showWings, titleZh]);
 
   return <canvas ref={canvasRef} className="pointer-events-none absolute inset-0 h-full w-full" />;
-}
+});

@@ -72,13 +72,13 @@ export function buildDiagnosticBundle({
   const privacy = new DiagnosticPrivacy();
   const runtime = redactSensitiveData(runtimeState);
   privacy.index(rawRecords, [runtime, labels, localEngineLogs, env, cache, samples]);
-  const assetCache = privacy.value(redactSensitiveData(cache), false);
+  const assetCache = privacy.value(redactSensitiveData(cache), false, false, true);
   const native = captureNativeLogs(localEngineLogs, engineStatus, privacy);
-  const sanitizedRuntimeState = privacy.value(runtime);
+  const sanitizedRuntimeState = privacy.value(runtime, true, false, true);
   const records = rawRecords.map(record => privacy.record(record));
 
   const envSnapshot: DiagnosticEnvironmentInfo = {
-    ...privacy.value(redactSensitiveData(env), false),
+    ...privacy.value(redactSensitiveData(env), false, false, true),
     sampledAtIso: exportedAtIso,
     connectionPath: runtime?.room ? privacy.text(env.connectionPath) : 'n/a',
     cachedBundlesCount: assetCache.status === 'ok'
@@ -89,8 +89,9 @@ export function buildDiagnosticBundle({
   const banner = formatEnvironmentBanner(envSnapshot);
   const lines = records.map(formatLogLine);
   const frontendLogText = [banner, ...lines].join('\n') + '\n';
+  // Records have already passed through `privacy.record` (secret + alias redaction).
   const eventsJsonl =
-    records.length > 0 ? records.map(formatLogEventJsonLine).join('\n') + '\n' : '';
+    records.length > 0 ? records.map((rec) => formatLogEventJsonLine(rec, true)).join('\n') + '\n' : '';
 
   const environmentJson = safeJsonStringify(
     {
@@ -124,7 +125,7 @@ export function buildDiagnosticBundle({
     ['state/environment.json', environmentJson],
     ['state/runtime-state.json', runtimeStateJson],
     ['state/asset-cache.json', assetCacheJson],
-    ['state/samples.json', safeJsonStringify(privacy.value(redactSensitiveData(samples), false), 2)],
+    ['state/samples.json', safeJsonStringify(privacy.value(redactSensitiveData(samples), false, false, true), 2)],
   ];
 
   const includedFiles = ['SUMMARY.md', ...fileEntries.map(([name]) => name)];

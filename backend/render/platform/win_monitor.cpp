@@ -30,10 +30,10 @@ struct SystemMonitor::Impl {
     static double pct(double x) { return std::round(std::clamp(x, 0.0, 100.0) * 10.0) / 10.0; }
     static uint64_t toTicks(FILETIME t) { return (static_cast<uint64_t>(t.dwHighDateTime) << 32) | t.dwLowDateTime; }
 
-    Impl(uint64_t luid, uint32_t sampleIntervalMs)
+    Impl(uint64_t luid, uint32_t sampleIntervalMs, bool processOnly)
         : intervalMs(std::clamp(sampleIntervalMs, 200u, 5000u)) {
         const uint32_t sleepMs = intervalMs;
-        worker = std::thread([this, luid, sleepMs]() {
+        worker = std::thread([this, luid, sleepMs, processOnly]() {
             PDH_HQUERY query{};
             PDH_HCOUNTER gpuCounter{}, cpuUtil{};
             wchar_t devTok[64];
@@ -41,8 +41,12 @@ struct SystemMonitor::Impl {
             const std::wstring devKey(devTok);
             const std::wstring pidKey = L"pid_" + std::to_wstring(GetCurrentProcessId()) + L"_";
             if (PdhOpenQueryW(nullptr, 0, &query) == ERROR_SUCCESS) {
-                PdhAddEnglishCounterW(query, LR"(\GPU Engine(*)\Utilization Percentage)", 0, &gpuCounter);
-                PdhAddEnglishCounterW(query, LR"(\Processor Information(_Total)\% Processor Utility)", 0, &cpuUtil);
+                const std::wstring gpuPath = processOnly
+                    ? (L"\\GPU Engine(" + pidKey + L"*)\\Utilization Percentage")
+                    : std::wstring(LR"(\GPU Engine(*)\Utilization Percentage)");
+                PdhAddEnglishCounterW(query, gpuPath.c_str(), 0, &gpuCounter);
+                if (!processOnly)
+                    PdhAddEnglishCounterW(query, LR"(\Processor Information(_Total)\% Processor Utility)", 0, &cpuUtil);
                 PdhCollectQueryData(query);
             }
             Microsoft::WRL::ComPtr<IDXGIAdapter3> adapter3;
@@ -70,7 +74,7 @@ struct SystemMonitor::Impl {
                 QueryProcessCycleTime(GetCurrentProcess(), &cyc);
                 return {toTicks(k) + toTicks(u), toTicks(id), toTicks(pk) + toTicks(pu), cyc};
             };
-            T prev = readCpu();
+            T prev = processOnly ? T{} : readCpu();
             T hist[4] = {prev, prev, prev, prev};
             unsigned cur = 0;
             for (;;) {
@@ -78,17 +82,19 @@ struct SystemMonitor::Impl {
                 if (wake.wait_for(g, std::chrono::milliseconds(sleepMs), [this] { return stop; })) break;
                 g.unlock();
                 SystemLoad next{};
-                const T now = readCpu();
-                if (prev.total && now.total > prev.total && now.proc >= prev.proc) {
-                    const T first = hist[cur].total ? hist[cur] : prev;
-                    const double scale = 100.0 / static_cast<double>(now.total - first.total);
-                    next.processCpu = pct((now.proc - first.proc) * scale);
-                    next.cpuBelowResolution = (next.processCpu == 0.0) && (now.proc > first.proc || now.cycles > first.cycles);
-                    next.totalCpu = pct(100.0 - (now.idle - first.idle) * scale);
+                if (!processOnly) {
+                    const T now = readCpu();
+                    if (prev.total && now.total > prev.total && now.proc >= prev.proc) {
+                        const T first = hist[cur].total ? hist[cur] : prev;
+                        const double scale = 100.0 / static_cast<double>(now.total - first.total);
+                        next.processCpu = pct((now.proc - first.proc) * scale);
+                        next.cpuBelowResolution = (next.processCpu == 0.0) && (now.proc > first.proc || now.cycles > first.cycles);
+                        next.totalCpu = pct(100.0 - (now.idle - first.idle) * scale);
+                    }
+                    hist[cur] = now;
+                    cur = (cur + 1) % 4;
+                    prev = now;
                 }
-                hist[cur] = now;
-                cur = (cur + 1) % 4;
-                prev = now;
                 if (query && PdhCollectQueryData(query) == ERROR_SUCCESS) {
                     PDH_FMT_COUNTERVALUE v{};
                     if (cpuUtil && PdhGetFormattedCounterValue(cpuUtil, PDH_FMT_DOUBLE, nullptr, &v) == ERROR_SUCCESS &&
@@ -107,10 +113,11 @@ struct SystemMonitor::Impl {
                                 const auto pos = key.find(devKey);
                                 if (pos == std::wstring::npos) continue;
                                 const auto eng = key.substr(pos, key.find(L"_engtype_", pos) - pos);
-                                all[eng] += it.FmtValue.doubleValue;
+                                if (!processOnly) all[eng] += it.FmtValue.doubleValue;
                                 if (key.rfind(pidKey, 0) == 0) own[eng] += it.FmtValue.doubleValue;
                             }
-                            for (auto &kv : all) next.totalGpu = std::max(next.totalGpu, pct(kv.second));
+                            if (!processOnly)
+                                for (auto &kv : all) next.totalGpu = std::max(next.totalGpu, pct(kv.second));
                             for (auto &kv : own) next.processGpu = std::max(next.processGpu, pct(kv.second));
                         }
                     }
@@ -140,7 +147,8 @@ struct SystemMonitor::Impl {
     }
 };
 
-SystemMonitor::SystemMonitor(uint64_t luid, uint32_t intervalMs) : impl_(std::make_unique<Impl>(luid, intervalMs)) {}
+SystemMonitor::SystemMonitor(uint64_t luid, uint32_t intervalMs, bool processOnly)
+    : impl_(std::make_unique<Impl>(luid, intervalMs, processOnly)) {}
 SystemMonitor::~SystemMonitor() = default;
 SystemLoad SystemMonitor::read() {
     std::lock_guard g(impl_->lock);

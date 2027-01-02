@@ -126,8 +126,8 @@ RWStructuredBuffer<ArmorEmitter> ActiveEmitters;
 RWStructuredBuffer<uint2> ActiveLightCells;
 
 [numthreads(8,8,1)] void CompactLightCellsCS(uint3 id:SV_DispatchThreadID) {
-    if(id.x>=64 || id.y>=64) return;
-    uint idx=id.y*64+id.x;
+    if(id.x>=40 || id.y>=24) return;
+    uint idx=id.y*40+id.x;
     uint2 region=LightCells[idx];
     uint writePos=region.x;
     [loop] for(uint i=region.x; i<region.x+region.y; i++) {

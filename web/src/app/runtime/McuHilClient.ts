@@ -39,6 +39,24 @@ export class McuHilClient {
   lastSyncedRefereeStage: number | null = null;
   lastSyncedRefereeResetSeq: number | null = null;
 
+  resetOnDisconnect(): void {
+    this.scopeSubscribed = false;
+    this.hilSyncSeq += 1;
+    this.hilStartPending = false;
+    this.activeHilKey = null;
+    this.clearMcuConfigDebounceTimer();
+    this.lastPropSyncMs = 0;
+    this.lastRefereeSyncMs = 0;
+    this.lastSyncedRefereeStage = null;
+    this.lastSyncedRefereeResetSeq = null;
+    this.resetRemotePoseSync();
+  }
+
+  dispose(): void {
+    this.syncScopeSubscription();
+    this.resetOnDisconnect();
+  }
+
   isMcuHilActive(): boolean {
     return this.activeHilKey !== null && this.context.localEngine.isConnected();
   }
@@ -328,24 +346,31 @@ export class McuHilClient {
     const starting = this.hilStartPending;
     this.hilStartPending = false;
     ++this.hilSyncSeq;
+    let stopped = false;
     try {
       const status = await engine.mcuStopHil('robot-package-change');
       if (!ownsSeat()) throw EngineAssetSyncError.lostControl();
       if (status.running || status.phase === 'starting') {
         throw EngineAssetSyncError.notify('单片机仿真仍在运行', 'MCU simulation is still running.');
       }
+      stopped = true;
       this.activeHilKey = null;
       this.clearCachedMcuHilPose();
       state.resetMcuRuntime('idle');
       await publish();
     } finally {
       this.updatingPackage = false;
-      // An interrupted, still-pending start no longer has a response handler.
-      if (starting && this.activeHilKey && ownsSeat() && useAppStore.getState().mcuRuntime.phase === 'starting') {
-        this.activeHilKey = null;
-        state.resetMcuRuntime('idle');
+      // Only reset & reconcile when stop succeeded (or control was lost); if `mcuStopHil` failed
+      // while the previous HIL process may still be alive, never spawn a duplicate `mcuStartHil`.
+      if (stopped) {
+        this.reconcileMcuHilLifecycle(pose && ownsSeat() ? { key, pose } : undefined);
+      } else if (!ownsSeat()) {
+        if (starting && this.activeHilKey) {
+          this.activeHilKey = null;
+          state.resetMcuRuntime('idle');
+        }
+        this.reconcileMcuHilLifecycle();
       }
-      this.reconcileMcuHilLifecycle(pose && ownsSeat() ? { key, pose } : undefined);
     }
   }
 

@@ -93,22 +93,31 @@ export function HudRoomPanel({
     if (competitionBlocked) setActiveTab('settings');
   }, [competitionBlocked]);
   const [remarkDraft, setRemarkDraft] = useState(() => identity?.displayName ?? '');
-  const [formations, setFormations] = useState<MatchStartingFormations>(() => activeSession.getStartingFormations());
   const [enablingMultiplayer, setEnablingMultiplayer] = useState(false), [confirmLeaveSolo, setConfirmLeaveSolo] = useState(false);
+
+  const selfUid = identity?.publicPlayerId ?? 'local-self';
+  const selfMember = roomMembers.find(m => m.uid === selfUid && m.isVerifiedIdentity && m.isOnline);
+  const isGuestPendingConnection = Boolean(currentRoom && !selfMember);
+  const isPanelOpen = expanded || Boolean(onDrawerClose);
+
+  const [formations, setFormations] = useState<MatchStartingFormations>(() => activeSession.getStartingFormations());
   const [mpAccess, setMpAccess] = useState(() => activeMultiplayer.getSnapshot());
   const anchorPos = useRoomPopoverBehavior({
     expanded: !onDrawerClose && expanded, setExpanded, blockingModalOpen, triggerRef, popoverRef, hudScale: scale,
   });
 
+  // Subscribe to formation & multiplayer snapshots ONLY when expanded/drawer-open (or guest connecting).
   useEffect(() => {
+    if (!isPanelOpen) return;
     setFormations(activeSession.getStartingFormations());
     return activeSession.subscribeFormations(setFormations);
-  }, [activeSession]);
+  }, [activeSession, isPanelOpen]);
 
   useEffect(() => {
+    if (!isPanelOpen && !isGuestPendingConnection) return;
     setMpAccess(activeMultiplayer.getSnapshot());
     return activeMultiplayer.subscribe(setMpAccess);
-  }, [activeMultiplayer]);
+  }, [activeMultiplayer, isPanelOpen, isGuestPendingConnection]);
   useEffect(() => {
     if (!currentRoom && confirmLeaveSolo) setConfirmLeaveSolo(false);
   }, [currentRoom, confirmLeaveSolo]);
@@ -117,9 +126,6 @@ export function HudRoomPanel({
     if (identity?.displayName) setRemarkDraft(identity.displayName);
   }, [identity?.displayName]);
 
-  const selfUid = identity?.publicPlayerId ?? 'local-self';
-  const selfMember = roomMembers.find(m => m.uid === selfUid && m.isVerifiedIdentity && m.isOnline);
-  const isGuestPendingConnection = Boolean(currentRoom && !selfMember);
   const isLocalHost = !currentRoom || Boolean(selfMember && selfUid === hostUid);
   const isLocalActingHost = isLocalHost && !!ownerUid && ownerUid !== hostUid;
   const isLocalAdmin = Boolean(selfMember?.isAdmin);

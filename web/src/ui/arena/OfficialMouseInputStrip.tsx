@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useRef } from 'react';
 import { SM_THEME } from './arenaTheme';
 
 export const MOUSE_STRIP_HEIGHT = 50;
@@ -96,6 +96,20 @@ export interface OfficialMouseInputStripProps {
  * - `控制` strictly filtered to the 16 official VT13 keys + mouse/scroll.
  * - Vector mouse glyph with 4-way movement direction highlights + dual serial status lamps.
  */
+const ARROW_IDLE = 'rgba(148, 168, 190, 0.28)';
+const ARROW_LIT = '#39E2FF';
+const DIR_UP = 1;
+const DIR_DOWN = 2;
+const DIR_LEFT = 4;
+const DIR_RIGHT = 8;
+
+function applyArrowDomState(el: SVGPathElement | null, active: boolean): void {
+  if (!el) return;
+  el.setAttribute('stroke', active ? ARROW_LIT : ARROW_IDLE);
+  el.setAttribute('stroke-width', active ? '1.5' : '1.1');
+  el.setAttribute('data-active', active ? 'true' : 'false');
+}
+
 export const OfficialMouseInputStrip = React.memo(function OfficialMouseInputStrip({
   leftHeld = false,
   rightHeld = false,
@@ -114,24 +128,60 @@ export const OfficialMouseInputStrip = React.memo(function OfficialMouseInputStr
   width = 400,
   className = '',
 }: OfficialMouseInputStripProps) {
-  const [liveMove, setLiveMove] = useState<{ dx: number; dy: number }>({ dx: 0, dy: 0 });
+  const upPathRef = useRef<SVGPathElement | null>(null);
+  const downPathRef = useRef<SVGPathElement | null>(null);
+  const leftPathRef = useRef<SVGPathElement | null>(null);
+  const rightPathRef = useRef<SVGPathElement | null>(null);
+  const dirMaskRef = useRef<number>(0);
   const decayTimerRef = useRef<number | null>(null);
+  const lastMoveAtRef = useRef<number>(0);
+
+  const hasExplicitMove = mouseMoveX !== undefined || mouseMoveY !== undefined;
 
   useEffect(() => {
-    if (mouseMoveX !== undefined || mouseMoveY !== undefined || typeof window === 'undefined') {
+    if (hasExplicitMove || typeof window === 'undefined') {
       return;
     }
+
+    const applyMask = (nextMask: number) => {
+      const prevMask = dirMaskRef.current;
+      const diff = nextMask ^ prevMask;
+      if (diff === 0) return;
+      dirMaskRef.current = nextMask;
+      if (diff & DIR_UP) applyArrowDomState(upPathRef.current, Boolean(nextMask & DIR_UP));
+      if (diff & DIR_DOWN) applyArrowDomState(downPathRef.current, Boolean(nextMask & DIR_DOWN));
+      if (diff & DIR_LEFT) applyArrowDomState(leftPathRef.current, Boolean(nextMask & DIR_LEFT));
+      if (diff & DIR_RIGHT) applyArrowDomState(rightPathRef.current, Boolean(nextMask & DIR_RIGHT));
+    };
+
+    const scheduleDecayCheck = () => {
+      if (decayTimerRef.current !== null) return;
+      const check = () => {
+        const elapsed = performance.now() - lastMoveAtRef.current;
+        if (elapsed >= 135) {
+          decayTimerRef.current = null;
+          applyMask(0);
+        } else {
+          decayTimerRef.current = window.setTimeout(check, Math.max(16, Math.ceil(140 - elapsed)));
+        }
+      };
+      decayTimerRef.current = window.setTimeout(check, 140);
+    };
+
     const onMouseMove = (e: MouseEvent) => {
       const dx = e.movementX || 0;
       const dy = e.movementY || 0;
       if (Math.abs(dx) < 1 && Math.abs(dy) < 1) return;
-      setLiveMove({ dx, dy });
-      if (decayTimerRef.current !== null) window.clearTimeout(decayTimerRef.current);
-      decayTimerRef.current = window.setTimeout(() => {
-        setLiveMove({ dx: 0, dy: 0 });
-        decayTimerRef.current = null;
-      }, 140);
+      let mask = 0;
+      if (dy < -0.5) mask |= DIR_UP;
+      else if (dy > 0.5) mask |= DIR_DOWN;
+      if (dx < -0.5) mask |= DIR_LEFT;
+      else if (dx > 0.5) mask |= DIR_RIGHT;
+      lastMoveAtRef.current = performance.now();
+      applyMask(mask);
+      scheduleDecayCheck();
     };
+
     window.addEventListener('mousemove', onMouseMove, { passive: true });
     return () => {
       window.removeEventListener('mousemove', onMouseMove);
@@ -139,16 +189,17 @@ export const OfficialMouseInputStrip = React.memo(function OfficialMouseInputStr
         window.clearTimeout(decayTimerRef.current);
         decayTimerRef.current = null;
       }
+      applyMask(0);
     };
-  }, [mouseMoveX, mouseMoveY]);
+  }, [hasExplicitMove]);
 
   const wheelActive = middleHeld || wheelDirection !== 0;
-  const moveDx = mouseMoveX ?? liveMove.dx;
-  const moveDy = mouseMoveY ?? liveMove.dy;
-  const moveLeft = moveDx < -0.5;
-  const moveRight = moveDx > 0.5;
-  const moveUp = moveDy < -0.5;
-  const moveDown = moveDy > 0.5;
+  const moveDx = mouseMoveX ?? 0;
+  const moveDy = mouseMoveY ?? 0;
+  const moveLeft = hasExplicitMove ? moveDx < -0.5 : Boolean(dirMaskRef.current & DIR_LEFT);
+  const moveRight = hasExplicitMove ? moveDx > 0.5 : Boolean(dirMaskRef.current & DIR_RIGHT);
+  const moveUp = hasExplicitMove ? moveDy < -0.5 : Boolean(dirMaskRef.current & DIR_UP);
+  const moveDown = hasExplicitMove ? moveDy > 0.5 : Boolean(dirMaskRef.current & DIR_DOWN);
 
   const trimmedTrigger = triggerText.trim();
   const mouseFallbackTrigger = [leftHeld ? 'LMB' : '', rightHeld ? 'RMB' : '', middleHeld ? 'MMB' : '']
@@ -165,8 +216,8 @@ export const OfficialMouseInputStrip = React.memo(function OfficialMouseInputStr
 
   const vtmActive = vtmSerialActive ?? connected;
   const customSerialActive = Boolean(customControllerSerialActive);
-  const arrowIdle = 'rgba(148, 168, 190, 0.28)';
-  const arrowLit = '#39E2FF';
+  const arrowIdle = ARROW_IDLE;
+  const arrowLit = ARROW_LIT;
 
   return (
     <div
@@ -252,6 +303,7 @@ export const OfficialMouseInputStrip = React.memo(function OfficialMouseInputStr
         >
           {/* Up movement chevron */}
           <path
+            ref={upPathRef}
             d="M 13.5 3.8 L 16 1.2 L 18.5 3.8"
             stroke={moveUp ? arrowLit : arrowIdle}
             strokeWidth={moveUp ? 1.5 : 1.1}
@@ -262,6 +314,7 @@ export const OfficialMouseInputStrip = React.memo(function OfficialMouseInputStr
           />
           {/* Down movement chevron */}
           <path
+            ref={downPathRef}
             d="M 13.5 36.2 L 16 38.8 L 18.5 36.2"
             stroke={moveDown ? arrowLit : arrowIdle}
             strokeWidth={moveDown ? 1.5 : 1.1}
@@ -272,6 +325,7 @@ export const OfficialMouseInputStrip = React.memo(function OfficialMouseInputStr
           />
           {/* Left movement chevron */}
           <path
+            ref={leftPathRef}
             d="M 4.0 17.5 L 1.4 20 L 4.0 22.5"
             stroke={moveLeft ? arrowLit : arrowIdle}
             strokeWidth={moveLeft ? 1.5 : 1.1}
@@ -282,6 +336,7 @@ export const OfficialMouseInputStrip = React.memo(function OfficialMouseInputStr
           />
           {/* Right movement chevron */}
           <path
+            ref={rightPathRef}
             d="M 28.0 17.5 L 30.6 20 L 28.0 22.5"
             stroke={moveRight ? arrowLit : arrowIdle}
             strokeWidth={moveRight ? 1.5 : 1.1}

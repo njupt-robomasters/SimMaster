@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { CAMERA_MODE_NAMES } from '@/app/ArenaViewportController';
 import { simMasterRuntime } from '@/app/SimMasterRuntime';
-import type { CameraMode, MatchSnapshot } from '@/contracts';
+import type { CameraMode } from '@/contracts';
 import { isCameraModeAllowed } from '@/contracts/CameraPermissions';
 import type { InputAdapter } from '@/input';
 import { useAppStore } from '@/store';
@@ -10,7 +10,7 @@ import { isRobotOnlineForSpectator } from './playerView';
 
 type Members = ReadonlyMap<number, { isOnline: boolean }>;
 
-export function useSpectatorCamera(snapshot: MatchSnapshot, isSpectator: boolean, membersByRobotId: Members) {
+export function useSpectatorCamera(isSpectator: boolean, membersByRobotId: Members) {
   const inputRef = useRef<InputAdapter | null>(null);
   const cameraMode = useAppStore((s) => s.cameraMode);
   const allowExtraCameras = useAppStore((s) => s.lobbyRules.allowExtraCameras);
@@ -60,10 +60,10 @@ export function useSpectatorCamera(snapshot: MatchSnapshot, isSpectator: boolean
     }
   }, []);
 
-  const attachRobot = (id: number) => {
+  const attachRobot = useCallback((id: number) => {
     const st = useAppStore.getState();
     const snapNow = st.matchSnapshot ?? simMasterRuntime.session.getLatestMatchSnapshot();
-    if (!isRobotOnlineForSpectator(snapNow, id, membersByRobotId)) {
+    if (!isRobotOnlineForSpectator(snapNow, id, membersByRobotIdRef.current)) {
       return;
     }
     simMasterRuntime.session.setObservedRobotId(id);
@@ -71,16 +71,21 @@ export function useSpectatorCamera(snapshot: MatchSnapshot, isSpectator: boolean
     inputRef.current?.setDriverContext({ hasSpectatorFollowTarget: true });
     handleSelectCameraMode(1, true);
     st.pushToast('info', `已切换观战目标：${getRobotFullLabel(id)}`, 2200, 'camera:spectator-target');
-  };
+  }, [handleSelectCameraMode]);
 
   const effectiveSpectatorObsId = isSpectator
     ? spectatorObservedRobotId || simMasterRuntime.session.getObservedRobotId()
     : 0;
+  // Primitive boolean selector: 0 re-renders on 25 Hz matchSnapshot ticks unless online status flips.
+  const observedRobotOnline = useAppStore((s) => {
+    if (!isSpectator || (cameraMode !== 1 && cameraMode !== 2) || effectiveSpectatorObsId <= 0) {
+      return false;
+    }
+    const snap = s.matchSnapshot ?? simMasterRuntime.session.getLatestMatchSnapshot();
+    return isRobotOnlineForSpectator(snap, effectiveSpectatorObsId, membersByRobotId);
+  });
   const hasValidSpectatorTarget = Boolean(
-    isSpectator &&
-      (cameraMode === 1 || cameraMode === 2) &&
-      effectiveSpectatorObsId > 0 &&
-      isRobotOnlineForSpectator(snapshot, effectiveSpectatorObsId, membersByRobotId),
+    isSpectator && (cameraMode === 1 || cameraMode === 2) && effectiveSpectatorObsId > 0 && observedRobotOnline,
   );
 
   useEffect(() => {
@@ -98,7 +103,7 @@ export function useSpectatorCamera(snapshot: MatchSnapshot, isSpectator: boolean
       }
       return;
     }
-    if (!isRobotOnlineForSpectator(snapshot, effectiveSpectatorObsId, membersByRobotId)) {
+    if (!observedRobotOnline) {
       if (spectatorObservedRobotId !== 0) setSpectatorObservedRobotId(0);
       simMasterRuntime.session.setObservedRobotId(0);
       inputRef.current?.setDriverContext({ hasSpectatorFollowTarget: false });
@@ -108,8 +113,10 @@ export function useSpectatorCamera(snapshot: MatchSnapshot, isSpectator: boolean
     } else if (spectatorObservedRobotId !== effectiveSpectatorObsId) {
       setSpectatorObservedRobotId(effectiveSpectatorObsId);
     }
-  }, [isSpectator, cameraMode, snapshot, membersByRobotId, spectatorObservedRobotId, effectiveSpectatorObsId,
-    allowExtraCameras, handleSelectCameraMode]);
+  }, [
+    isSpectator, cameraMode, observedRobotOnline, spectatorObservedRobotId,
+    effectiveSpectatorObsId, allowExtraCameras, handleSelectCameraMode,
+  ]);
 
   return {
     cameraMode,

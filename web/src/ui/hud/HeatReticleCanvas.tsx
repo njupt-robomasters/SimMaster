@@ -1,7 +1,6 @@
 import React, { useEffect, useRef } from 'react';
 import { subscribePhoneViewport } from '@/app/PhoneViewport';
 import { simMasterRuntime } from '@/app/SimMasterRuntime';
-import { exposureEvToMs } from '@/contracts';
 import { useI18n } from '@/i18n';
 import { normalizeAutoAimFovDeg } from '@/sim/autoaim/AutoAimProjection';
 import { useAppStore } from '@/store';
@@ -114,15 +113,10 @@ export const HeatReticleCanvas = React.memo(function HeatReticleCanvas({
   );
   const lock = computeReticleFireLock(robot, isMatchFinished);
   const telemetry = formatReticleTelemetry(robot, muzzleSpeedMps, isMatchFinished);
-  // Raw ammo and preview exposure still invalidate the frame when the readout is hidden.
+  // Raw ammo still invalidates the frame when the readout changes; exposure invalidates only in aimbot preview.
   const ammoRemaining = Math.trunc(robot?.ammoRemaining ?? 0);
   const ammoReserve = Math.max(0, Math.trunc(robot?.ammoReserve ?? 0));
-  const exposureText = previewAimbotCamera
-    ? (aimbotExposureMs !== undefined && Number.isFinite(aimbotExposureMs)
-        ? aimbotExposureMs
-        : exposureEvToMs(aimbotExposureEv)
-      ).toFixed(1)
-    : '';
+  const previewExposureKey = previewAimbotCamera ? `${aimbotExposureMs ?? ''}|${aimbotExposureEv}` : '';
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -199,7 +193,7 @@ export const HeatReticleCanvas = React.memo(function HeatReticleCanvas({
     activeFovPreviewDeg,
     cameraVerticalFovDegProp,
     storeCameraFovDeg,
-    exposureText,
+    previewExposureKey,
     isMatchFinished,
     isEn,
     hasRobot,

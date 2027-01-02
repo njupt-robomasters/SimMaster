@@ -9,45 +9,35 @@ float visibility(float3 p,float3 n){
     float3 lightDir=float3(0,1,0);
     float nl=saturate(dot(n,lightDir));
     float worldTexel=2.*(arenaBounds.z<-.5 ? 22. : max(4.,max(arenaBounds.x,arenaBounds.y)+1.2))/settings.z;
-    float bias=renderClockSec.y==2. ? .004+.008*(1.-nl) : worldTexel*(.23+.74*sqrt(saturate(1.-nl*nl)));
+    float bias=worldTexel*(.23+.74*sqrt(saturate(1.-nl*nl)));
     float4 clip=shadowClip(p+n*bias); float2 uv=clip.xy*float2(.5,-.5)+.5;
     if(any(abs(clip.xy)>=1)||clip.z<=0||clip.z>=1)return 1;
     int radius=int(cameraFx.w);
-    int size=(int)settings.z; int2 center=int2(uv*size); float s=0;
-    if (renderClockSec.y!=2.) {
-        // Hardware bilinear comparison PCF on all GPUs: 4 taps (standard) or 9 Gaussian taps (fine)
-        // replaces 16/36 scalar Shadow.Load fetches with smoother continuous penumbras.
-        float invSize=1./float(size);
-        float zRef=clip.z-.00004;
-        if (radius<=1) {
-            float2 h=.5*invSize;
-            s+=Shadow.SampleCmpLevelZero(Shadow_sampler,uv+float2(-h.x,-h.y),zRef);
-            s+=Shadow.SampleCmpLevelZero(Shadow_sampler,uv+float2( h.x,-h.y),zRef);
-            s+=Shadow.SampleCmpLevelZero(Shadow_sampler,uv+float2(-h.x, h.y),zRef);
-            s+=Shadow.SampleCmpLevelZero(Shadow_sampler,uv+float2( h.x, h.y),zRef);
-            return s*.25;
-        } else {
-            float stepUv=1.15*invSize;
-            static const float kW[3]={.125,.22,.125};
-            static const float kD=.07;
-            s+=kD  *Shadow.SampleCmpLevelZero(Shadow_sampler,uv+float2(-stepUv,-stepUv),zRef);
-            s+=kW[0]*Shadow.SampleCmpLevelZero(Shadow_sampler,uv+float2(0.,    -stepUv),zRef);
-            s+=kD  *Shadow.SampleCmpLevelZero(Shadow_sampler,uv+float2( stepUv,-stepUv),zRef);
-            s+=kW[0]*Shadow.SampleCmpLevelZero(Shadow_sampler,uv+float2(-stepUv, 0.   ),zRef);
-            s+=kW[1]*Shadow.SampleCmpLevelZero(Shadow_sampler,uv,                       zRef);
-            s+=kW[2]*Shadow.SampleCmpLevelZero(Shadow_sampler,uv+float2( stepUv, 0.   ),zRef);
-            s+=kD  *Shadow.SampleCmpLevelZero(Shadow_sampler,uv+float2(-stepUv, stepUv),zRef);
-            s+=kW[2]*Shadow.SampleCmpLevelZero(Shadow_sampler,uv+float2(0.,     stepUv),zRef);
-            s+=kD  *Shadow.SampleCmpLevelZero(Shadow_sampler,uv+float2( stepUv, stepUv),zRef);
-            return s;
-        }
-    } else {
-        [loop] for(int y=-radius;y<=radius;y++) [loop] for(int x=-radius;x<=radius;x++) {
-            int2 texel=clamp(center+int2(x,y),0,size-1);
-            s+=clip.z-.00004 <= Shadow.Load(int3(texel,0)).x ? 1:0;
-        }
+    int size=(int)settings.z; float s=0;
+    // Hardware bilinear comparison PCF on all GPUs and camera profiles: 4 taps (standard) or 9 Gaussian taps (fine).
+    float invSize=1./float(size);
+    float zRef=clip.z-.00004;
+    if (radius<=1) {
+        float2 h=.5*invSize;
+        s+=Shadow.SampleCmpLevelZero(Shadow_sampler,uv+float2(-h.x,-h.y),zRef);
+        s+=Shadow.SampleCmpLevelZero(Shadow_sampler,uv+float2( h.x,-h.y),zRef);
+        s+=Shadow.SampleCmpLevelZero(Shadow_sampler,uv+float2(-h.x, h.y),zRef);
+        s+=Shadow.SampleCmpLevelZero(Shadow_sampler,uv+float2( h.x, h.y),zRef);
+        return s*.25;
     }
-    return s/((radius*2+1)*(radius*2+1));
+    float stepUv=1.15*invSize;
+    static const float kW[3]={.125,.22,.125};
+    static const float kD=.07;
+    s+=kD  *Shadow.SampleCmpLevelZero(Shadow_sampler,uv+float2(-stepUv,-stepUv),zRef);
+    s+=kW[0]*Shadow.SampleCmpLevelZero(Shadow_sampler,uv+float2(0.,    -stepUv),zRef);
+    s+=kD  *Shadow.SampleCmpLevelZero(Shadow_sampler,uv+float2( stepUv,-stepUv),zRef);
+    s+=kW[0]*Shadow.SampleCmpLevelZero(Shadow_sampler,uv+float2(-stepUv, 0.   ),zRef);
+    s+=kW[1]*Shadow.SampleCmpLevelZero(Shadow_sampler,uv,                       zRef);
+    s+=kW[2]*Shadow.SampleCmpLevelZero(Shadow_sampler,uv+float2( stepUv, 0.   ),zRef);
+    s+=kD  *Shadow.SampleCmpLevelZero(Shadow_sampler,uv+float2(-stepUv, stepUv),zRef);
+    s+=kW[2]*Shadow.SampleCmpLevelZero(Shadow_sampler,uv+float2(0.,     stepUv),zRef);
+    s+=kD  *Shadow.SampleCmpLevelZero(Shadow_sampler,uv+float2( stepUv, stepUv),zRef);
+    return s;
 }
 Texture2D VisibilityAO, SpecularLight, DiffuseLight, RawVisibilityAO, RawSpecular, RawDiffuse, RayGuide, SsaoMap;
 Texture2D CourtReflection;
@@ -109,7 +99,7 @@ float4 shadeSurface(Vertex v,GBuffer surface) {
         uint rtW, rtH, gW, gH;
         VisibilityAO.GetDimensions(rtW, rtH);
         DepthZ.GetDimensions(gW, gH);
-        bool raw=settings.y==8 || (settings.y==7 && uv.x<.5);
+        bool raw=(settings.y==7 && uv.x<.5);
         int2 maxRt=int2(int(rtW)-1,int(rtH)-1);
         int2 centerRt=clamp((rtW==gW && rtH==gH) ? px.xy : int2(floor(uv*float2(rtW,rtH))), int2(0,0), maxRt);
         bool rtResolved=false;
@@ -265,7 +255,7 @@ float4 shadeSurface(Vertex v,GBuffer surface) {
         float3 rtAmbient=clay*(.62*ao+(hasIndirect ? indirect*(rayMix.y>0 ? .62 : .28) : 0.));
         float3 rtRefl=rawOrDenoisedSpec*lerp(.10,.45,metal)*(1.-.65*rough)*lerp(.35,1.,ao);
         float3 glow=surface.emissive.rgb;
-        return float4(100*((rtDirect+rtAmbient+rtRefl)*lerp(.28,1.,key)*inspection.y+glow*.22),1);
+        return float4(100*((rtDirect+rtAmbient+rtRefl)*lerp(.28,1.,key)+glow*.22),1);
     }
     float3 ambient=base*(1-metal)*(.018+
         ((hasIndirect && rayMix.y>0) ? indirect : env(N,7))*.18);
@@ -320,9 +310,12 @@ float4 shadeSurface(Vertex v,GBuffer surface) {
     }
     c+=coat*direct(N,V,keyDir,.04,0,.18,shadow*1.2);
     if (arenaBounds.z > 0.5) {
-        float3 chamber=abs(float3(abs(v.p.x)-13.08,v.p.y-.719,abs(v.p.z)-6.71));
-        float lampWeight=saturate(1.-max(max(chamber.x*1.55,chamber.y*1.45),chamber.z*3.3));
-        c+=base*float3(2.8,2.67,2.5)*lampWeight*deviceLights[v.p.x<0 ? 1 : 0].w;
+        float chamberDoor=deviceLights[v.p.x<0 ? 1 : 0].w;
+        if (chamberDoor > 1e-4) {
+            float3 chamber=abs(float3(abs(v.p.x)-13.08,v.p.y-.719,abs(v.p.z)-6.71));
+            float lampWeight=saturate(1.-max(max(chamber.x*1.55,chamber.y*1.45),chamber.z*3.3));
+            c+=base*float3(2.8,2.67,2.5)*lampWeight*chamberDoor;
+        }
     }
     // Spill fades beyond the playing area; practical fixtures and LEDs keep
     // their own luminance. Preserve luminous saturated fringes around the core.
@@ -352,7 +345,7 @@ float4 shadeSurface(Vertex v,GBuffer surface) {
     bool screen = surface.emissive.w == -2.;
     if (screen) c *= .12;
     float whiteCore = screen ? 0. : cameraFx.y * max(peak - 8., 0.);
-    float3 shaded=100*(c*lerp(.16,1.,key)*inspection.y+glow+whiteCore);
+    float3 shaded=100*(c*lerp(.16,1.,key)+glow+whiteCore);
     if (arenaBounds.z < -0.5) {
         float fogDist = length(v.p.xz - now.eye.xz);
         float fogFactor = smoothstep(32.0, 94.0, fogDist);

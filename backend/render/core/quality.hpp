@@ -57,9 +57,11 @@ struct Imaging {
         } else if (index == 2) {
             value.fovDeg = 56.f;
             value.automatic = false;
+            value.bloom = false;
+            value.white = false;
             value.ev = 0.f;
-            value.strength = .035f;
-            value.core = .01f;
+            value.strength = 0.f;
+            value.core = 0.f;
             value.tint = value.temperature = 0.f;
             value.gamma = value.contrast = value.saturation = 1.f;
         }

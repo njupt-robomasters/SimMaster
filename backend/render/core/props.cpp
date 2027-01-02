@@ -1,6 +1,7 @@
 #include "props.hpp"
 #include "core_clearance.hpp"
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <random>
 #include <sstream>
@@ -181,67 +182,74 @@ void PropState::resetObject(int object) {
 
 void PropState::assemble(int level) {
     if (core[team].level || (level == 4 && core[1 - team].level)) return;
-    auto sample = [&](int lo, int hi) { return double(lo + int(random() % unsigned(hi - lo + 1))); };
-    auto sampleCone = [&](double &yaw, double &pitch, double &roll, int yawLo, int yawHi, int pitchLo, int pitchHi) {
-        for (;;) {
-            yaw = sample(yawLo, yawHi);
-            pitch = sample(pitchLo, pitchHi);
-            roll = sample(-45, 45);
-            if (std::sin(pitch * core_ik::radians) * std::cos(yaw * core_ik::radians) > .505) return;
-        }
-    };
     auto plan = [](Core &c) {
         c.destination = {};
         c.residual = core_ik::solve(c.goal, c.destination, c.team);
         for (auto &angle : c.destination) angle /= core_ik::radians;
         return c.residual < .1;
     };
-    Core own(team), other(1 - team);
-    own.level = own.preset = level;
-    const int maxAttempts = level == 4 ? 8192 : 4096;
-    for (int attempt = 0; attempt < maxAttempts; ++attempt) {
-        own.goal = {sample(-100, 0), sample(100, 300), sample(500, 700), 0, 90, 0};
-        if (level >= 2) sampleCone(own.goal[3], own.goal[4], own.goal[5], -90, 90, 0, 90);
-        if (level >= 3) own.target = int(sample(-6, 18)) * 5;
-        if (!plan(own)) continue;
-        if (level < 4) {
-            auto candidate = core;
-            candidate[team] = own;
-            if (!clearance::trajectory(candidate)) continue;
-            core = candidate;
-            break;
-        }
-        if (!clearance::trajectorySingle(own)) continue;
-        bool found = false;
-        for (int sub = 0; sub < 256; ++sub) {
-            other = own;
-            other.team = 1 - team;
-            other.partner = true;
-            other.target = int(sample(-6, 18)) * 5;
-            double gap = sample(250, 400);
-            for (int i = 0; i < 2; ++i) {
-                const auto &axis = i ? core_ik::localY[team] : core_ik::localX[team];
-                double delta = 0;
-                for (int j = 0; j < 3; ++j)
-                    delta += 1000 * (core_ik::socketFace[team][j] - core_ik::socketFace[1 - team][j]) * axis[j];
-                other.goal[i] = (i ? 400 + gap : -400) - own.goal[i] - delta;
+    auto search = [&](std::mt19937 &rng, int maxAttempts, int maxSub,
+                      std::chrono::steady_clock::time_point deadline) -> bool {
+        auto sample = [&](int lo, int hi) { return double(lo + int(rng() % unsigned(hi - lo + 1))); };
+        auto sampleCone = [&](double &yaw, double &pitch, double &roll, int yawLo, int yawHi, int pitchLo, int pitchHi) {
+            for (;;) {
+                yaw = sample(yawLo, yawHi);
+                pitch = sample(pitchLo, pitchHi);
+                roll = sample(-45, 45);
+                if (std::sin(pitch * core_ik::radians) * std::cos(yaw * core_ik::radians) > .505) return;
             }
-            double partnerYaw = 0;
-            sampleCone(partnerYaw, other.goal[4], other.goal[5], 30, 59, 65, 90);
-            other.goal[3] = -180 + partnerYaw;
-            if (!plan(other)) continue;
-            auto otherPeak = other;
-            otherPeak.advance(2.);
-            if (!clearance::clearArm(clearance::bounds(otherPeak), otherPeak)) continue;
-            auto candidate = core;
-            candidate[team] = own;
-            candidate[1 - team] = other;
-            if (!clearance::trajectory(candidate)) continue;
-            core = candidate;
-            found = true;
-            break;
+        };
+        Core own(team), other(1 - team);
+        own.level = own.preset = level;
+        for (int attempt = 0; attempt < maxAttempts; ++attempt) {
+            if ((attempt & 7) == 7 && std::chrono::steady_clock::now() >= deadline) break;
+            own.goal = {sample(-100, 0), sample(100, 300), sample(500, 700), 0, 90, 0};
+            if (level >= 2) sampleCone(own.goal[3], own.goal[4], own.goal[5], -90, 90, 0, 90);
+            if (level >= 3) own.target = int(sample(-6, 18)) * 5;
+            if (!plan(own)) continue;
+            if (level < 4) {
+                auto candidate = core;
+                candidate[team] = own;
+                if (!clearance::trajectory(candidate)) continue;
+                core = candidate;
+                return true;
+            }
+            if (!clearance::trajectorySingle(own)) continue;
+            for (int sub = 0; sub < maxSub; ++sub) {
+                if ((sub & 7) == 7 && std::chrono::steady_clock::now() >= deadline) break;
+                other = own;
+                other.team = 1 - team;
+                other.partner = true;
+                other.target = int(sample(-6, 18)) * 5;
+                double gap = sample(250, 400);
+                for (int i = 0; i < 2; ++i) {
+                    const auto &axis = i ? core_ik::localY[team] : core_ik::localX[team];
+                    double delta = 0;
+                    for (int j = 0; j < 3; ++j)
+                        delta += 1000 * (core_ik::socketFace[team][j] - core_ik::socketFace[1 - team][j]) * axis[j];
+                    other.goal[i] = (i ? 400 + gap : -400) - own.goal[i] - delta;
+                }
+                double partnerYaw = 0;
+                sampleCone(partnerYaw, other.goal[4], other.goal[5], 30, 59, 65, 90);
+                other.goal[3] = -180 + partnerYaw;
+                if (!plan(other)) continue;
+                auto otherPeak = other;
+                otherPeak.advance(2.);
+                if (!clearance::clearArm(clearance::bounds(otherPeak), otherPeak)) continue;
+                auto candidate = core;
+                candidate[team] = own;
+                candidate[1 - team] = other;
+                if (!clearance::trajectory(candidate)) continue;
+                core = candidate;
+                return true;
+            }
         }
-        if (found) break;
+        return false;
+    };
+    const auto now = std::chrono::steady_clock::now();
+    if (!search(random, 4096, 128, now + std::chrono::milliseconds(200))) {
+        std::mt19937 deterministicFallback(0x51A70427u + unsigned(team) * 17u + unsigned(level) * 31u);
+        search(deterministicFallback, 8192, 256, std::chrono::steady_clock::now() + std::chrono::milliseconds(800));
     }
     if (!core[team].level) throw std::runtime_error("No reachable assembly pose");
     for (auto &c : core) c.advance(0);

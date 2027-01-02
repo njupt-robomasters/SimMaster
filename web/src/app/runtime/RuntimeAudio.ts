@@ -7,12 +7,13 @@ import type { AudioConfig } from '@/store/types';
 /** Restore volume synchronously before startup, then follow the room clock or the local match. */
 export class RuntimeAudio {
   private unsubscribeBgmSync: (() => void) | null = null;
+  private uninstallUnlockHooks: (() => void) | null = null;
   private lastBgmStageKey: string | null = null;
 
   constructor(private readonly multiplayer: Pick<UnifiedMultiplayerManager, 'getRoomAudioAnchor'>) {}
 
   initialize(assets: AssetManager, current: AudioConfig): void {
-    audioManager.installUnlockHooks();
+    this.uninstallUnlockHooks = audioManager.installUnlockHooks();
     audioManager.setAssetManager(assets);
     const savedAudio = readPersistedAudioSettings();
     const effectiveAudio = {
@@ -40,14 +41,35 @@ export class RuntimeAudio {
   dispose(): void {
     this.unsubscribeBgmSync?.();
     this.unsubscribeBgmSync = null;
+    this.uninstallUnlockHooks?.();
+    this.uninstallUnlockHooks = null;
     audioManager.setRoomAudioAnchor(null);
   }
 
   bind(isBootstrapping: () => boolean): void {
     if (this.unsubscribeBgmSync) return;
-    this.unsubscribeBgmSync = useAppStore.subscribe(() => {
+    let prevScreen: string | undefined;
+    let prevStage: number | undefined;
+    let prevHandoffStatus: string | undefined;
+    let prevRoomCode: string | null | undefined;
+    this.unsubscribeBgmSync = useAppStore.subscribe((state) => {
       // Wait for the manifest so playback uses a verified cached URL from the first request.
       if (isBootstrapping()) return;
+      const stage = state.screen === 'arena' ? (state.matchSnapshot?.stage ?? 0) : -1;
+      const handoffStatus = state.desktopHandoffState.status;
+      const roomCode = state.currentRoom?.roomCode ?? null;
+      if (
+        state.screen === prevScreen &&
+        stage === prevStage &&
+        handoffStatus === prevHandoffStatus &&
+        roomCode === prevRoomCode
+      ) {
+        return;
+      }
+      prevScreen = state.screen;
+      prevStage = stage;
+      prevHandoffStatus = handoffStatus;
+      prevRoomCode = roomCode;
       this.sync();
     });
   }

@@ -41,27 +41,26 @@ void Scene::Impl::ensurePostPasses() {
     const auto linear = TEX_FORMAT_RGBA16_FLOAT;
     bool created = false;
     if (!meterPass.pipeline) { meterPass = make("FullVS", "MeterPS", &linear, 1, false, false); created = true; }
-    if (!bloomPass.pipeline) { bloomPass = make("FullVS", "BloomPS", &linear, 1, false, false); created = true; }
+    if (bloom && !bloomPass.pipeline) { bloomPass = make("FullVS", "BloomPS", &linear, 1, false, false); created = true; }
     if (!output.pipeline) { output = make("FullVS", "OutputPS", &colorFormat, 1, false, false); created = true; }
-    if ((created || !meterPass.resources || !bloomPass.resources || !output.resources) && width && gbuf[0] && hdr && bloom) {
-        for (auto *p : {&meterPass, &bloomPass, &output}) {
-            bind(*p);
-            for (int i = 0; i < 5; i++) setResource(p->resources, kGbufNames[i], srvOf(gbuf[i]));
-        }
+    const bool needBloomBind = bloom && !bloomPass.resources;
+    if ((created || !meterPass.resources || needBloomBind || !output.resources) && width && hdr) {
+        bind(meterPass);
         setResource(meterPass.resources, "Hdr", srvOf(hdr));
-        setResource(bloomPass.resources, "Meter", srvOf(meter));
+        if (bloom) {
+            bind(bloomPass);
+            setResource(bloomPass.resources, "Meter", srvOf(meter));
+            setResource(bloomPass.resources, "Hdr", srvOf(hdr));
+        }
+        bind(output);
         setResource(output.resources, "Meter", srvOf(meter));
-        setResource(bloomPass.resources, "Hdr", srvOf(hdr));
         setResource(output.resources, "Hdr", srvOf(hdr));
-        setResource(output.resources, "Bloom", srvOf(bloom));
+        setResource(output.resources, "Bloom", srvOf(bloom ? bloom.RawPtr() : meter.RawPtr()));
     }
 }
 
-void Scene::Impl::drawBloom(bool industrial) {
-    if (industrial) {
-        fullscreen(bloomPass, bloom->GetDefaultView(TEXTURE_VIEW_RENDER_TARGET));
-        return;
-    }
+void Scene::Impl::drawBloom() {
+    if (!bloom) return;
     // Separate mip targets avoid sampling from an attachment that the backend
     // is still writing. The smallest mip starts the tent reconstruction.
     if (!bloomMips.front().highlights) {

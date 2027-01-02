@@ -281,8 +281,24 @@ struct Loader {
         }
     }
 
+    static std::string sha256Hex(const void *data, size_t size) {
+        unsigned char digest[CC_SHA256_DIGEST_LENGTH];
+        CC_SHA256(data, CC_LONG(size), digest);
+        constexpr char hex[] = "0123456789abcdef";
+        std::string hash;
+        hash.reserve(64);
+        for (const auto byte : digest) {
+            hash.push_back(hex[byte >> 4]);
+            hash.push_back(hex[byte & 15]);
+        }
+        return hash;
+    }
+
     void patches() {
         const auto png = readBinary(file.parent_path() / "floor-print.png");
+        const auto expectedAtlas = field(deck, "atlas").asString();
+        if (!expectedAtlas.empty() && sha256Hex(png.data(), png.size()) != expectedAtlas)
+            throw std::runtime_error("Floor print atlas SHA-256 mismatch");
         output.atlas = image(assets, png.data(), png.size(), false);
         const float scale = float(field(deck, "pixelsPerMetre").asDouble());
         const float width = float(output.atlas.width), height = float(output.atlas.height);
@@ -291,6 +307,8 @@ struct Loader {
             const auto &plane = field(patch, "plane").asArray(), &offset = field(patch, "offset").asArray();
             if (plane.size() != 3 || offset.size() != 2) throw std::runtime_error("Invalid floor patch");
             const float nx = plane[0].asDouble(), nz = plane[1].asDouble(), pd = plane[2].asDouble();
+            const float invLen = 1.f / std::sqrt(nx * nx + 1.f + nz * nz);
+            const float nrm[3] = {nx * invLen, invLen, nz * invLen};
             d.paint = {scale / width, scale / height, float(offset[0].asDouble()) / width, float(offset[1].asDouble()) / height};
             d.first = uint32_t(indices.size());
             for (const auto &v : field(patch, "vertices").asArray()) {
@@ -298,7 +316,7 @@ struct Loader {
                 if (xz.size() != 2) throw std::runtime_error("Invalid floor coordinate");
                 const float x = xz[0].asDouble(), z = xz[1].asDouble();
                 indices.push_back(uint32_t(vertices.size()));
-                vertices.push_back({{x, pd - nx*x - nz*z, z}, {nx, 1, nz}, {x*1.4f, z*1.4f}});
+                vertices.push_back({{x, pd - nx*x - nz*z, z}, {nrm[0], nrm[1], nrm[2]}, {x*1.4f, z*1.4f}});
             }
             d.count = uint32_t(indices.size()) - d.first;
             output.draws.push_back(d);
@@ -308,8 +326,11 @@ struct Loader {
     Model load(const fs::path &path) {
         file = path;
         output.atlas = assets.white;
-        if (path.filename() == "field.glb" && fs::is_regular_file(path.parent_path() / "floor-print.json"))
+        if (path.filename() == "field.glb" && fs::is_regular_file(path.parent_path() / "floor-print.json")) {
             deck = readManifest(path.parent_path() / "floor-print.json");
+            if (field(deck, "version").asInt() != 1)
+                throw std::runtime_error("Unsupported floor-print.json version");
+        }
         outpost = profile.isNull() && path.filename() == "outpost.glb";
         cgltf_options options{};
         options.file.read = readGltfFile;
@@ -322,15 +343,7 @@ struct Loader {
             if (!parsed->bin || !parsed->file_data) throw std::runtime_error("Missing field geometry");
             const auto size = static_cast<const char *>(parsed->bin) - static_cast<const char *>(parsed->file_data)
                             + parsed->bin_size;
-            unsigned char digest[CC_SHA256_DIGEST_LENGTH];
-            CC_SHA256(parsed->file_data, CC_LONG(size), digest);
-            constexpr char hex[] = "0123456789abcdef";
-            std::string hash;
-            for (const auto byte : digest) {
-                hash.push_back(hex[byte >> 4]);
-                hash.push_back(hex[byte & 15]);
-            }
-            exactIndexMatch = hash == field(deck, "field").asString();
+            exactIndexMatch = sha256Hex(parsed->file_data, size) == field(deck, "field").asString();
             if (!exactIndexMatch) {
                 for (const auto &patch : field(deck, "patches").asArray())
                     deckBounds.push_back(floorPatchBounds(field(patch, "plane").asArray(), field(patch, "vertices").asArray()));
@@ -363,8 +376,9 @@ struct Loader {
                     output.draws.push_back(lamp);
                 });
         } else if (outpost || file.filename() == "base.glb") dartStickersForProp();
-        output.traceCount = indices.size() / 3;
+        // Append floor patches before computing traceCount so Metal RT BVH includes the PVC floor deck.
         if (!deck.isNull()) patches();
+        output.traceCount = indices.size() / 3;
         if (vertices.empty() || indices.empty()) throw std::runtime_error("Empty GLB " + file.string());
         output.vertices = [assets.device newBufferWithBytes:vertices.data() length:vertices.size() * sizeof(Vertex) options:MTLResourceStorageModeShared];
         output.indices = [assets.device newBufferWithBytes:indices.data() length:indices.size() * sizeof(uint32_t) options:MTLResourceStorageModeShared];

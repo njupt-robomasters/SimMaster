@@ -40,6 +40,7 @@ void setImaging(ViewSettings &view, const Value &o, bool industrial, bool bloom)
     i = Imaging::preset(view.preset);
     i.automatic = view.preset != 2 && flag(o, "autoExposure", i.automatic);
     i.bloom = !industrial && view.preset != 2 && bloom;
+    i.white = !industrial && view.preset != 2 && i.white;
     view.delayMs = number(o, "delayMs", 0, 0, 250);
     i.ev = number(o, "exposureEv", i.ev, i.automatic ? -3.f : -8.f, 3.f);
     // Manual SRF2 cameras use the Web industrial reference, 16 ms at 0 EV.
@@ -77,6 +78,7 @@ void SessionSettings::apply(const json::Value &settings, RenderCapabilities caps
 
     preview = flag(settings, "previewAimbotCamera");
     primary = sensor = base;
+    sensor.planarReflections = false;
     setImaging(primary, preview ? aux : main, preview, base.quality.pbr && flag(q, "bloom"));
     setImaging(sensor, aux, true, false);
 }

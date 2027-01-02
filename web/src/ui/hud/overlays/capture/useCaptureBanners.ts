@@ -20,6 +20,8 @@ function nowMs() {
   return typeof performance !== 'undefined' ? performance.now() : 0;
 }
 
+const BANNER_ANIMATION_STEP_MS = 45;
+
 export function useCaptureBanners(
   snapshot: MatchSnapshot,
   focusRobotId: number | null,
@@ -28,36 +30,63 @@ export function useCaptureBanners(
 ) {
   const snapshotKey = buildSnapshotKey(snapshot, focusRobotId);
   const snapshotRef = useRef<MatchSnapshot>(snapshot);
-  snapshotRef.current = snapshot;
   const anchorMsRef = useRef(nowMs());
-  const lastKeyRef = useRef<string>(snapshotKey);
-  const [liveElapsedSec, setLiveElapsedSec] = useState(0);
+  const lastCommittedKeyRef = useRef<string>(snapshotKey);
+  const focusRobotIdRef = useRef(focusRobotId);
+  const showControlZonesRef = useRef(showControlZones);
+  const [liveState, setLiveState] = useState<{ key: string; elapsedSec: number }>({
+    key: snapshotKey,
+    elapsedSec: 0,
+  });
 
-  const keyChanged = lastKeyRef.current !== snapshotKey;
-  if (keyChanged) {
-    lastKeyRef.current = snapshotKey;
-    anchorMsRef.current = nowMs();
-  }
+  // Synchronize refs strictly inside useEffect (zero render-phase ref mutation).
+  useEffect(() => {
+    snapshotRef.current = snapshot;
+    focusRobotIdRef.current = focusRobotId;
+    showControlZonesRef.current = showControlZones;
+    if (lastCommittedKeyRef.current !== snapshotKey) {
+      lastCommittedKeyRef.current = snapshotKey;
+      anchorMsRef.current = nowMs();
+      setLiveState((prev) =>
+        prev.key === snapshotKey && prev.elapsedSec === 0
+          ? prev
+          : { key: snapshotKey, elapsedSec: 0 },
+      );
+    }
+  }, [snapshot, snapshotKey, focusRobotId, showControlZones]);
 
   const effectiveElapsed =
     elapsedSecondsOverride !== undefined
       ? elapsedSecondsOverride
-      : keyChanged
-        ? 0
-        : liveElapsedSec;
+      : liveState.key === snapshotKey
+        ? liveState.elapsedSec
+        : 0;
   const banners = sampleCaptureBanners(snapshot, focusRobotId, showControlZones, effectiveElapsed);
   const needsAnimation = elapsedSecondsOverride === undefined && banners.animate;
 
+  // Single persistent rAF throttled to 10 Hz while animating (never torn down on 25 Hz snapshot ticks).
   useEffect(() => {
-    setLiveElapsedSec(0);
     if (!needsAnimation) return;
     if (typeof requestAnimationFrame !== 'function') return;
 
     let rafId = 0;
+    let lastEmitMs = nowMs();
     const tick = () => {
-      const dt = Math.max(0, (nowMs() - anchorMsRef.current) / 1000);
-      setLiveElapsedSec(dt);
-      if (sampleCaptureBanners(snapshotRef.current, focusRobotId, showControlZones, dt).animate) {
+      const now = nowMs();
+      const dt = Math.max(0, (now - anchorMsRef.current) / 1000);
+      if (now - lastEmitMs >= BANNER_ANIMATION_STEP_MS) {
+        lastEmitMs = now;
+        const activeKey = lastCommittedKeyRef.current;
+        setLiveState({ key: activeKey, elapsedSec: dt });
+      }
+      if (
+        sampleCaptureBanners(
+          snapshotRef.current,
+          focusRobotIdRef.current,
+          showControlZonesRef.current,
+          dt,
+        ).animate
+      ) {
         rafId = requestAnimationFrame(tick);
       }
     };
@@ -68,7 +97,7 @@ export function useCaptureBanners(
         cancelAnimationFrame(rafId);
       }
     };
-  }, [snapshotKey, needsAnimation, elapsedSecondsOverride, focusRobotId, showControlZones]);
+  }, [needsAnimation]);
 
   return banners;
 }

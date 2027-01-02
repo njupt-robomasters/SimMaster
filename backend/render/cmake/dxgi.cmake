@@ -14,14 +14,11 @@ file(READ "${dx_dir}/../GraphicsEngineD3DBase/include/SwapChainD3DBase.hpp" sour
 # Leave Diligent's RTV accessor and Present implementation intact. The latter
 # transitions to PRESENT, flushes, waits once, then calls Present(interval, 0).
 substitute("namespace Diligent\n{" [=[namespace RenderDXGI {
-    extern thread_local DXGI_SWAP_EFFECT effect;
     DWORD WaitForSlot(HANDLE handle);
 }
 namespace Diligent
 {]=])
 substitute("m_MaxFrameLatency  {SCDesc.BufferCount}" "m_MaxFrameLatency  {2}")
-substitute("swapChainDesc.SwapEffect = DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL;"
-           "swapChainDesc.SwapEffect = RenderDXGI::effect;")
 substitute("swapChainDesc.Scaling     = DXGI_SCALING_NONE;"
            "swapChainDesc.Scaling     = DXGI_SCALING_STRETCH;")
 substitute("swapChainDesc.AlphaMode = DXGI_ALPHA_MODE_UNSPECIFIED; //  Transparency behavior is not specified"

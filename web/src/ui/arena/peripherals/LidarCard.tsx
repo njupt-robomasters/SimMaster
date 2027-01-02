@@ -87,6 +87,8 @@ export function useLidarSettings({ sensorsStatus, onConfigure, showNotice }: Sen
   function commitNoise() {
     const v = Number(noise.value.trim());
     if (Number.isFinite(v) && v >= 0 && v <= 50) {
+      const saved = sensorsStatus.lidarNoiseMm ?? 0;
+      if (Math.abs(v - saved) < 1e-6) return;
       onConfigure({ lidarNoiseMm: v });
       return;
     }

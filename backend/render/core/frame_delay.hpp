@@ -41,9 +41,11 @@ class FrameDelay {
     template <class Publish>
     void submit(const uint8_t *pixels, unsigned stride, unsigned rowBytes, unsigned height,
                 uint64_t stamp, int delayMs, Publish publish, Time now) {
+        const size_t frameBytes = static_cast<size_t>(rowBytes) * static_cast<size_t>(height);
+        if (!pixels || frameBytes == 0 || stride < rowBytes) return;
         if (frames.empty()) {
             // Keep UHD simulation buffers within 128 MiB.
-            capacity = std::clamp<size_t>((128u << 20) / (rowBytes * height), 2, 32);
+            capacity = std::clamp<size_t>((size_t{128} << 20) / frameBytes, 2, 32);
             frames.reserve(capacity);
         }
         poll(rowBytes, delayMs, publish, now);

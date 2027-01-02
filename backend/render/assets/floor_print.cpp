@@ -1,4 +1,4 @@
-#include "asset_io.hpp"
+#include "gltf_scene.hpp"
 #include "file_io.hpp"
 #include "json.hpp"
 #include "logger.hpp"
@@ -112,11 +112,11 @@ FloorPrintReplacement buildFloorPrint(ArenaAsset &arena, IRenderDevice *device, 
     if (!replaced.exactIndexMatch) replaced.patches.reserve(patches.size());
     for (auto &patch : patches) {
         if (!replaced.exactIndexMatch) replaced.patches.push_back(std::move(patch.bounds));
+        const auto firstVertex = Uint32(vertices.size());
         Primitive draw{Uint32(indices.size()), Uint32(patch.vertices.size()), Uint32(arena.materials.size())};
         patch.material.maps[3] = arena.floorPrintMap;
         arena.materials.push_back(patch.material);
         for (const auto &v : patch.vertices) {
-            for (int i = 0; i < 3; ++i) draw.extent[i] = std::max(draw.extent[i], std::abs(v.position[i]));
             const auto index = Uint32(vertices.size());
             vertices.push_back(v);
             indices.push_back(index);
@@ -125,6 +125,7 @@ FloorPrintReplacement buildFloorPrint(ArenaAsset &arena, IRenderDevice *device, 
                 if (ray.indices.size() % 3 == 0) ray.surfaces.push_back({{v.normal[0], v.normal[1], v.normal[2]}, draw.material});
             }
         }
+        fitPrimitiveBounds(draw, vertices, firstVertex);
         arena.draws.push_back(draw);
         arena.shadowDraws.push_back(draw);
     }

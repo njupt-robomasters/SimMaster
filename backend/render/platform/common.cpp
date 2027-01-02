@@ -60,43 +60,21 @@ void SharedFramebuffer::destroy() {
     totalBytes_ = 0;
 }
 
-void SharedFramebuffer::swap(SharedFramebuffer &other) noexcept {
-    using std::swap;
-    swap(name_, other.name_);
-    swap(width_, other.width_);
-    swap(height_, other.height_);
-    swap(stride_, other.stride_);
-    swap(slotBytes_, other.slotBytes_);
-    swap(totalBytes_, other.totalBytes_);
-    swap(header_, other.header_);
-    swap(slotsBase_, other.slotsBase_);
-    swap(osHandle_, other.osHandle_);
-}
-
-void SharedFramebuffer::publishFrame(const uint8_t *srcData, uint32_t srcRowStride, bool srcIsRgba, uint64_t timestampNs) {
+void SharedFramebuffer::publishFrame(const uint8_t *srcData, uint32_t srcRowStride, uint64_t timestampNs) {
     if (!header_ || !slotsBase_ || !srcData || srcRowStride < stride_) return;
     const uint32_t cur = header_->activeSlot.load(std::memory_order_relaxed) & 1u;
     const uint32_t next = 1u - cur;
     uint8_t *dst = slotsBase_ + static_cast<size_t>(next) * slotBytes_;
     // A reader of K can finish during K+1, but must see K+2 before any reuse of K's slot.
+    // Explicit seq_cst fence guarantees writeBeginSeq is globally visible before any pixel store on ARM64.
     const auto nextSeq = header_->frameSeq.load(std::memory_order_relaxed) + 1;
-    header_->writeBeginSeq.exchange(static_cast<uint32_t>(nextSeq), std::memory_order_acq_rel);
-    if (!srcIsRgba && srcRowStride == stride_) {
+    header_->writeBeginSeq.store(static_cast<uint32_t>(nextSeq), std::memory_order_relaxed);
+    std::atomic_thread_fence(std::memory_order_seq_cst);
+    if (srcRowStride == stride_) {
         std::memcpy(dst, srcData, static_cast<size_t>(stride_) * height_);
-    } else if (!srcIsRgba) {
+    } else {
         for (uint32_t y = 0; y < height_; ++y)
             std::memcpy(dst + static_cast<size_t>(y) * stride_, srcData + static_cast<size_t>(y) * srcRowStride, stride_);
-    } else {
-        for (uint32_t y = 0; y < height_; ++y) {
-            const uint8_t *s = srcData + static_cast<size_t>(y) * srcRowStride;
-            uint8_t *d = dst + static_cast<size_t>(y) * stride_;
-            for (uint32_t x = 0; x < width_; ++x) {
-                d[x * 4 + 0] = s[x * 4 + 2];
-                d[x * 4 + 1] = s[x * 4 + 1];
-                d[x * 4 + 2] = s[x * 4 + 0];
-                d[x * 4 + 3] = 255;
-            }
-        }
     }
     (next ? header_->timestamp1 : header_->timestamp0).store(timestampNs, std::memory_order_relaxed);
     header_->activeSlot.store(next, std::memory_order_release);
@@ -106,17 +84,30 @@ void SharedFramebuffer::publishFrame(const uint8_t *srcData, uint32_t srcRowStri
 StdinEofWatcher::StdinEofWatcher() = default;
 StdinEofWatcher::~StdinEofWatcher() { alive_->store(false, std::memory_order_release); }
 
+void StdinEofWatcher::beginShutdown() {
+    shuttingDown_->store(true, std::memory_order_release);
+}
+
 void StdinEofWatcher::start() {
     if (started_) return;
     started_ = true;
     auto eofFlag = eof_;
     auto aliveFlag = alive_;
-    std::thread([eofFlag, aliveFlag]() {
+    auto shutdownFlag = shuttingDown_;
+    std::thread([eofFlag, aliveFlag, shutdownFlag]() {
         waitForEof();
         if (!aliveFlag->load(std::memory_order_acquire)) return;
         logMsg(LogLevel::Info, "Received parent stdin EOF; shutting down Render");
         eofFlag->store(true, std::memory_order_release);
-        std::this_thread::sleep_for(std::chrono::milliseconds(400));
+        const auto start = std::chrono::steady_clock::now();
+        for (;;) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(50));
+            if (!aliveFlag->load(std::memory_order_acquire)) return;
+            const auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(
+                std::chrono::steady_clock::now() - start).count();
+            const int64_t graceMs = shutdownFlag->load(std::memory_order_acquire) ? 2500 : 600;
+            if (elapsed >= graceMs) break;
+        }
         if (aliveFlag->load(std::memory_order_acquire)) {
             cleanupSharedFramebuffersOnExit();
             std::_Exit(0);

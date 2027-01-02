@@ -72,19 +72,22 @@ export function formatLogLine(record: LogRecord): string {
   return `${ts} ${levelTag}${fatalTag} [${category}] ${message}${ctxSuffix}`;
 }
 
-export function formatLogEventJsonLine(record: LogRecord): string {
+export function formatLogEventJsonLine(record: LogRecord, preRedacted = false): string {
   const safeMs = Number.isFinite(record?.timestampMs) ? record.timestampMs : 0;
   const lvl = typeof record?.level === 'string' ? record.level.toUpperCase() : 'INFO';
   const cat =
     typeof record?.category === 'string' && record.category.length > 0 ? record.category : 'Unknown';
-  const msg = typeof record?.message === 'string' ? redactStringValue(record.message) : '';
+  const msg = typeof record?.message === 'string'
+    ? (preRedacted ? record.message : redactStringValue(record.message))
+    : '';
 
   let ctx: unknown = undefined;
   if (record?.contextJson) {
     try {
-      ctx = redactSensitiveData(JSON.parse(record.contextJson));
+      const parsed = JSON.parse(record.contextJson);
+      ctx = preRedacted ? parsed : redactSensitiveData(parsed);
     } catch {
-      ctx = redactStringValue(record.contextJson);
+      ctx = preRedacted ? record.contextJson : redactStringValue(record.contextJson);
     }
   }
 

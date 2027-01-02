@@ -121,40 +121,26 @@ void Scanner::rays(const Sensor &sensor, Scan &scan) {
         p.tag = incidence < .2 ? 1 : 0;
     }
 }
-bool Scanner::read(std::vector<Scan> &scans, uint64_t wallStampNs, bool castRays, bool endOfSweep) {
+bool Scanner::readImu(std::vector<Scan> &scans, uint64_t wallStampNs) {
     const auto *snap = acquireLatest();
     if (!snap) return false;
     auto m = model.get();
     auto d = data.get();
     mj_setState(m,d,snap->state.data(),mask);
-    if (castRays) {
-        for (size_t i=0; i<proxies.size(); ++i) {
-            const auto g = proxies[i];
-            const double radius = snap->dimensions[i*2], height = snap->dimensions[i*2+1];
-            if (m->geom_size[3*g] != radius || m->geom_size[3*g+1] != height) {
-                m->geom_size[3*g] = m->geom_aabb[6*g+3] = m->geom_aabb[6*g+4] = radius;
-                m->geom_size[3*g+1] = m->geom_aabb[6*g+5] = height;
-                m->geom_rbound[g] = std::hypot(radius,height);
-            }
-        }
-        ++slice;
-    }
     // mj_multiRay reads geom_xpos/geom_xmat/geom_rbound and static mesh BVH; skip full collision/constraint/CRB.
     mj_kinematics(m,d);
     mj_comPos(m,d);
     mj_comVel(m,d);
     bool simReset = false;
     const double rtf = estimateRtf(wallStampNs, snap->simNs, simReset);
-    const bool sweepBoundary = castRays && endOfSweep;
     scans.resize(sensors.size());
     for (size_t i=0; i<sensors.size(); ++i) {
         auto &sensor = sensors[i];
         auto &scan = scans[i];
         scan.sensor = unsigned(i);
         scan.stamp = wallStampNs;
-        scan.endOfSweep = sweepBoundary;
+        scan.endOfSweep = false;
         scan.points.clear();
-        if (castRays) rays(sensor,scan);
         Vec origin, imuArmWorld, omegaReal, linearReal, acceleration{};
         Quat rotation, inverse;
         sensor.mount.pose(d,origin,rotation);
@@ -185,6 +171,33 @@ bool Scanner::read(std::vector<Scan> &scans, uint64_t wallStampNs, bool castRays
         mju_rotVecQuat(motion.sample.gyro.data(),omegaReal.data(),inverse.data());
         mju_rotVecQuat(motion.sample.force.data(),acceleration.data(),inverse.data());
     }
+    return true;
+}
+void Scanner::castRays(std::vector<Scan> &scans, bool endOfSweep) {
+    if (!hasSnapshot) return;
+    auto m = model.get();
+    const auto &snap = slots[readIdx];
+    for (size_t i=0; i<proxies.size(); ++i) {
+        const auto g = proxies[i];
+        const double radius = snap.dimensions[i*2], height = snap.dimensions[i*2+1];
+        if (m->geom_size[3*g] != radius || m->geom_size[3*g+1] != height) {
+            m->geom_size[3*g] = m->geom_aabb[6*g+3] = m->geom_aabb[6*g+4] = radius;
+            m->geom_size[3*g+1] = m->geom_aabb[6*g+5] = height;
+            m->geom_rbound[g] = std::hypot(radius,height);
+        }
+    }
+    ++slice;
+    scans.resize(sensors.size());
+    for (size_t i=0; i<sensors.size(); ++i) {
+        auto &scan = scans[i];
+        scan.sensor = unsigned(i);
+        scan.endOfSweep = endOfSweep;
+        rays(sensors[i], scan);
+    }
+}
+bool Scanner::read(std::vector<Scan> &scans, uint64_t wallStampNs, bool withRays, bool endOfSweep) {
+    if (!readImu(scans, wallStampNs)) return false;
+    if (withRays) castRays(scans, endOfSweep);
     return true;
 }
 bool Scanner::read(std::vector<Scan> &scans) {

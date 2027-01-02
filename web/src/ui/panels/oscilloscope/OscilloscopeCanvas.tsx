@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import React, { useCallback, useEffect, useRef } from 'react';
 import type { OscilloscopeSample } from '@/contracts';
 import type { ResolvedScopeChannel } from './oscilloscopeTypes';
 import { formatSignalValue, resolveSampleSignalValue } from './refereeSignalCatalog';
@@ -16,8 +16,24 @@ export interface OscilloscopeCanvasProps {
   onCursorRatioChange: (ratio: number | null) => void;
 }
 
+interface CanvasMetrics {
+  width: number;
+  height: number;
+  left: number;
+}
+
+function measureCanvas(canvas: HTMLCanvasElement): CanvasMetrics {
+  const rect = canvas.getBoundingClientRect();
+  return {
+    width: Math.max(160, Math.floor(rect.width)),
+    height: Math.max(160, Math.floor(rect.height)),
+    left: rect.left,
+  };
+}
+
 function drawScopeCanvas(
   canvas: HTMLCanvasElement,
+  metrics: CanvasMetrics,
   visibleSamples: readonly OscilloscopeSample[],
   activeChannels: readonly ResolvedScopeChannel[],
   timebaseSec: number,
@@ -25,13 +41,13 @@ function drawScopeCanvas(
   normalize: boolean,
   cursorRatio: number | null,
 ): void {
-  const rect = canvas.getBoundingClientRect();
-  const width = Math.max(160, Math.floor(rect.width));
-  const height = Math.max(160, Math.floor(rect.height));
+  const { width, height } = metrics;
   const dpr = Math.min(2, window.devicePixelRatio || 1);
-  if (canvas.width !== Math.floor(width * dpr) || canvas.height !== Math.floor(height * dpr)) {
-    canvas.width = Math.floor(width * dpr);
-    canvas.height = Math.floor(height * dpr);
+  const targetW = Math.floor(width * dpr);
+  const targetH = Math.floor(height * dpr);
+  if (canvas.width !== targetW || canvas.height !== targetH) {
+    canvas.width = targetW;
+    canvas.height = targetH;
   }
   const ctx = canvas.getContext('2d');
   if (!ctx) return;
@@ -76,9 +92,10 @@ function drawScopeCanvas(
   if (autoScale && !normalize) {
     globalMin = Infinity;
     globalMax = -Infinity;
-    for (const s of visibleSamples) {
-      for (const ch of activeChannels) {
-        const v = resolveSampleSignalValue(s, ch.signal);
+    for (let i = 0; i < visibleSamples.length; i += 1) {
+      const s = visibleSamples[i];
+      for (let j = 0; j < activeChannels.length; j += 1) {
+        const v = resolveSampleSignalValue(s, activeChannels[j].signal);
         if (v !== undefined) {
           if (v < globalMin) globalMin = v;
           if (v > globalMax) globalMax = v;
@@ -129,14 +146,15 @@ function drawScopeCanvas(
   ctx.rect(padLeft, padTop, plotW, plotH);
   ctx.clip();
 
-  for (const ch of activeChannels) {
+  for (let cIdx = 0; cIdx < activeChannels.length; cIdx += 1) {
+    const ch = activeChannels[cIdx];
     let chMin = globalMin;
     let chSpan = spanY;
     if (normalize) {
       let mn = Infinity;
       let mx = -Infinity;
-      for (const s of visibleSamples) {
-        const v = resolveSampleSignalValue(s, ch.signal);
+      for (let i = 0; i < visibleSamples.length; i += 1) {
+        const v = resolveSampleSignalValue(visibleSamples[i], ch.signal);
         if (v !== undefined) {
           if (v < mn) mn = v;
           if (v > mx) mx = v;
@@ -156,7 +174,8 @@ function drawScopeCanvas(
     let lastX = 0;
     let lastY = 0;
 
-    for (const s of visibleSamples) {
+    for (let i = 0; i < visibleSamples.length; i += 1) {
+      const s = visibleSamples[i];
       const v = resolveSampleSignalValue(s, ch.signal);
       if (v === undefined) continue;
       const x = padLeft + ((s.timestampS - startT) / timebaseSec) * plotW;
@@ -199,7 +218,7 @@ function drawScopeCanvas(
   ctx.restore();
 }
 
-export function OscilloscopeCanvas({
+export const OscilloscopeCanvas = React.memo(function OscilloscopeCanvas({
   visibleSamples,
   activeChannels,
   totalChannelCount,
@@ -211,6 +230,26 @@ export function OscilloscopeCanvas({
   onCursorRatioChange,
 }: OscilloscopeCanvasProps) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
+  const metricsRef = useRef<CanvasMetrics | null>(null);
+  const drawParamsRef = useRef({
+    visibleSamples,
+    activeChannels,
+    timebaseSec,
+    autoScale,
+    normalize,
+    cursorRatio,
+  });
+  drawParamsRef.current = {
+    visibleSamples,
+    activeChannels,
+    timebaseSec,
+    autoScale,
+    normalize,
+    cursorRatio,
+  };
+  const cursorRafRef = useRef<number | null>(null);
+  const pendingClientXRef = useRef<number | null>(null);
+
   const totalChannels = totalChannelCount ?? activeChannels.length;
   const hasPlottableWaveform = activeChannels.length > 0 && visibleSamples.length >= 2;
   const emptyPrompt =
@@ -222,25 +261,94 @@ export function OscilloscopeCanvas({
           ? '暂无波形采样 · 进入赛场后自动采集实时遥测'
           : null;
 
+  const paintNow = useCallback(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    if (!metricsRef.current) {
+      metricsRef.current = measureCanvas(canvas);
+    }
+    const p = drawParamsRef.current;
+    drawScopeCanvas(
+      canvas,
+      metricsRef.current,
+      p.visibleSamples,
+      p.activeChannels,
+      p.timebaseSec,
+      p.autoScale,
+      p.normalize,
+      p.cursorRatio,
+    );
+  }, []);
+
+  // Single persistent ResizeObserver across the entire component lifetime (zero per-sample RO teardown or reflow).
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
-    const redraw = () =>
-      drawScopeCanvas(
-        canvas,
-        visibleSamples,
-        activeChannels,
-        timebaseSec,
-        autoScale,
-        normalize,
-        cursorRatio,
-      );
-    redraw();
+    metricsRef.current = measureCanvas(canvas);
+    paintNow();
+
     if (typeof ResizeObserver === 'undefined') return;
-    const ro = new ResizeObserver(redraw);
+    const ro = new ResizeObserver((entries) => {
+      const entry = entries[0];
+      if (entry?.contentRect) {
+        const nextW = Math.max(160, Math.floor(entry.contentRect.width));
+        const nextH = Math.max(160, Math.floor(entry.contentRect.height));
+        const prev = metricsRef.current;
+        if (prev && prev.width === nextW && prev.height === nextH) return;
+        metricsRef.current = { width: nextW, height: nextH, left: canvas.getBoundingClientRect().left };
+      } else {
+        metricsRef.current = measureCanvas(canvas);
+      }
+      paintNow();
+    });
     ro.observe(canvas);
-    return () => ro.disconnect();
-  }, [visibleSamples, activeChannels, timebaseSec, autoScale, normalize, cursorRatio]);
+    return () => {
+      ro.disconnect();
+      if (cursorRafRef.current !== null && typeof cancelAnimationFrame === 'function') {
+        cancelAnimationFrame(cursorRafRef.current);
+        cursorRafRef.current = null;
+      }
+    };
+  }, [paintNow]);
+
+  // Redraw whenever waveform/display props change using cached dimensions (0 getBoundingClientRect calls).
+  useEffect(() => {
+    paintNow();
+  }, [visibleSamples, activeChannels, timebaseSec, autoScale, normalize, cursorRatio, paintNow]);
+
+  const handleMouseMove = useCallback((e: React.MouseEvent<HTMLCanvasElement>) => {
+    if (!hasPlottableWaveform) return;
+    pendingClientXRef.current = e.clientX;
+    if (cursorRafRef.current !== null) return;
+    const flush = () => {
+      cursorRafRef.current = null;
+      const clientX = pendingClientXRef.current;
+      const canvas = canvasRef.current;
+      if (clientX === null || !canvas) return;
+      const rect = canvas.getBoundingClientRect();
+      metricsRef.current = {
+        width: Math.max(160, Math.floor(rect.width)),
+        height: Math.max(160, Math.floor(rect.height)),
+        left: rect.left,
+      };
+      const ratio = (clientX - rect.left - 48) / Math.max(1, rect.width - 62);
+      onCursorRatioChange(Math.max(0, Math.min(1, ratio)));
+    };
+    if (typeof requestAnimationFrame === 'function') {
+      cursorRafRef.current = requestAnimationFrame(flush);
+    } else {
+      flush();
+    }
+  }, [hasPlottableWaveform, onCursorRatioChange]);
+
+  const handleMouseLeave = useCallback(() => {
+    pendingClientXRef.current = null;
+    if (cursorRafRef.current !== null && typeof cancelAnimationFrame === 'function') {
+      cancelAnimationFrame(cursorRafRef.current);
+      cursorRafRef.current = null;
+    }
+    onCursorRatioChange(null);
+  }, [onCursorRatioChange]);
 
   return (
     <div
@@ -253,13 +361,8 @@ export function OscilloscopeCanvas({
           ref={canvasRef}
           data-scope-canvas
           className={`block w-full h-full ${hasPlottableWaveform ? 'cursor-crosshair' : 'cursor-default'}`}
-          onMouseMove={(e) => {
-            if (!hasPlottableWaveform) return;
-            const rect = e.currentTarget.getBoundingClientRect();
-            const ratio = (e.clientX - rect.left - 48) / Math.max(1, rect.width - 62);
-            onCursorRatioChange(Math.max(0, Math.min(1, ratio)));
-          }}
-          onMouseLeave={() => onCursorRatioChange(null)}
+          onMouseMove={handleMouseMove}
+          onMouseLeave={handleMouseLeave}
         />
         {emptyPrompt && (
           <div
@@ -300,4 +403,4 @@ export function OscilloscopeCanvas({
       )}
     </div>
   );
-}
+});

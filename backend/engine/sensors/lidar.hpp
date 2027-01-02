@@ -43,7 +43,9 @@ public:
     explicit Scanner(const World &world);
     Scanner(const World &world, Json bindings);
     void sample(const World &world, uint64_t tick, uint64_t stamp);
-    bool read(std::vector<Scan> &scans, uint64_t wallStampNs, bool castRays, bool endOfSweep);
+    bool readImu(std::vector<Scan> &scans, uint64_t wallStampNs);
+    void castRays(std::vector<Scan> &scans, bool endOfSweep);
+    bool read(std::vector<Scan> &scans, uint64_t wallStampNs, bool withRays, bool endOfSweep);
     bool read(std::vector<Scan> &scans);
 };
 bool usableUnicastV4(const Address &address);

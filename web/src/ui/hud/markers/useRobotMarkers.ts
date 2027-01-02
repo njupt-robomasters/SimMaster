@@ -14,6 +14,8 @@ import { projectRobotMarkerWireframesTo2D, type ProjectRobotMarkersParams } from
 
 export interface MarkerOverlayInput extends Omit<ProjectRobotMarkersParams, 'joints' | 'markers'> {
   profileId: string;
+  /** Exact robot ID when available (bypasses fuzzy pose search). */
+  robotId?: number;
   /** Optional override for testing/SSR. Defaults to the reactive marker selection. */
   selectedMarkerIds?: ReadonlySet<string>;
 }
@@ -27,14 +29,21 @@ function readLiveRobots() {
   }
 }
 
-/** Only use live articulation when the same profile, base position and yaw match the input pose. */
+/** Prefer exact robotId lookup; fall back to pose match only when robotId is omitted (isolated tests). */
 function tryReadMatchingLivePose(
   profileId: string,
   robotWorldPos: Vec3Like,
   robotYaw: number,
+  robotId?: number,
 ): Pick<LiveRobotPoseContext, 'orientation' | 'gimbalYawRad' | 'gimbalPitchRad' | 'joints'> | null {
   const robots = readLiveRobots();
   if (!robots?.length) return null;
+  if (robotId !== undefined && robotId > 0) {
+    const exact = robots.find((r) => r.robotId === robotId);
+    if (!exact) return null;
+    const { orientation, gimbalYawRad, gimbalPitchRad, joints } = exact;
+    return { orientation, gimbalYawRad, gimbalPitchRad, joints };
+  }
   const target = toVec3(robotWorldPos);
   for (const robot of robots) {
     if (robot.profileId !== profileId) continue;
@@ -53,7 +62,7 @@ function tryReadMatchingLivePose(
   return null;
 }
 
-function useActiveMarkers(profileId: string, selectedMarkerIds?: ReadonlySet<string>) {
+export function useActiveMarkers(profileId: string, selectedMarkerIds?: ReadonlySet<string>) {
   const storeSelected = useSelected3dMarkers();
   const activeIds = selectedMarkerIds ?? storeSelected;
 
@@ -83,6 +92,7 @@ export function useRobotMarkers({
   robotWorldPos,
   robotYaw,
   profileId,
+  robotId,
   robotOrientation,
   gimbalYawRad,
   gimbalPitchRad,
@@ -102,8 +112,8 @@ export function useRobotMarkers({
         joints: undefined,
       };
     }
-    return tryReadMatchingLivePose(profileId, robotWorldPos, robotYaw);
-  }, [robotOrientation, gimbalYawRad, gimbalPitchRad, profileId, robotWorldPos, robotYaw]);
+    return tryReadMatchingLivePose(profileId, robotWorldPos, robotYaw, robotId);
+  }, [robotOrientation, gimbalYawRad, gimbalPitchRad, profileId, robotWorldPos, robotYaw, robotId]);
 
   return useMemo(
     () =>

@@ -101,7 +101,7 @@ describe('diagnostic asset snapshot', () => {
     try {
       await manager.getCacheSummary();
       state.fault = fault;
-      if (fault === 'invalid') state.records[0].blob = new Blob(['other']);
+      if (fault === 'invalid') state.records[0].blob = new Blob(['corrupt-length']);
       const failed = await capture();
       expect(failed.cache.status).toBe('error');
       expect(failed.environment.cachedBundlesCount).toBeNull();
