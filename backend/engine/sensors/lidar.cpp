@@ -69,11 +69,14 @@ struct Lidar::Device {
             sent(sockets[i],response,from);
         }
     }
-    void publish(Scan &scan, double noiseMm) {
-        if (protocol->imuEnabled()) for (auto &motion : scan.motion) {
+    void publishImu(const Scan &scan) {
+        if (!protocol->imuEnabled()) return;
+        for (const auto &motion : scan.motion) {
             auto encoded = protocol->encode(packet,motion.sample,motion.stamp);
             if (sent(sockets[4],encoded,protocol->imu())) ++imuCount;
         }
+    }
+    void publishPoints(Scan &scan, double noiseMm) {
         if (!protocol->pointsEnabled() || scan.points.empty()) return;
         if (noiseMm>0) for (auto &p : scan.points) {
             double length = mju_norm3(p.position.data());
@@ -93,6 +96,10 @@ struct Lidar::Device {
                 ++scanCount;
             }
         }
+    }
+    void publish(Scan &scan, double noiseMm) {
+        publishImu(scan);
+        publishPoints(scan,noiseMm);
     }
 };
 Lidar::Lidar(Log &logger, const LidarRoute &route, int port, bool ephemeral, const Json &mounts, std::shared_ptr<Scanner> source)
@@ -131,9 +138,14 @@ void Lidar::loop(std::stop_token stop) {
                 const uint64_t nextStep = rtTick + 1;
                 const bool castRays = (nextStep % 2) == 0;
                 const bool endOfSweep = (nextStep % 20) == 0;
-                if (scanner->read(scans, wallStampNs, castRays, endOfSweep)) {
+                if (scanner->readImu(scans, wallStampNs)) {
                     rtTick = nextStep;
-                    for (auto &s : scans) publish(s);
+                    for (const auto &s : scans) devices.at(s.sensor)->publishImu(s);
+                    if (castRays) {
+                        scanner->castRays(scans, endOfSweep);
+                        const double noiseMm = noise.load();
+                        for (auto &s : scans) devices.at(s.sensor)->publishPoints(s, noiseMm);
+                    }
                 }
             }
             {

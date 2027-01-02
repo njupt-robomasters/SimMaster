@@ -300,11 +300,100 @@ int main(int argc, char **argv) {
         mju_rotVecQuat(expectedResumeGyro.data(), omega.data(), invQuat(resumeYaw).data());
         checkVec(pauseScans[0].motion[0].sample.gyro, expectedResumeGyro, 1e-5, "pause.resumedGyro");
 
+        // 7. Verify split readImu() + castRays() matches combined read() bit-for-bit
+        //    and delivers IMU before mj_multiRay executes on even raycasting ticks.
+        Scanner combinedScanner(sentry);
+        combinedScanner.enabled = true;
+        Scanner splitScanner(sentry);
+        splitScanner.enabled = true;
+        {
+            std::vector<Scan> emptyScans;
+            splitScanner.castRays(emptyScans, true);
+            require(emptyScans.empty(), "castRays before first snapshot must be a no-op");
+        }
+        sentry.syncRemote({{"robots", {{
+            {"robotId", 103},
+            {"position", {{"x", 1.6}, {"y", 0.0}, {"z", 0.55}}},
+            {"radiusM", 0.55},
+            {"halfHeightM", 0.55},
+        }}}});
+        setTunnelSentryNeutralJoints(sentry);
+        std::vector<Scan> combinedScans, splitScans;
+        int imuDeliveredBeforeRays = 0;
+        int rayTicksChecked = 0;
+        int totalNonZeroHits = 0;
+        for (int step = 1; step <= 25; ++step) {
+            const uint64_t simTick = uint64_t(5 * step);
+            const uint64_t wallNs = 8'000'000'000ULL + uint64_t(step) * kWallStepNs;
+            const bool doRays = (step % 2) == 0;
+            const bool sweepEnd = (step % 20) == 0;
+            if (step == 10) {
+                // Resize remote proxy mid-stream to confirm proxy dimension sync in castRays().
+                sentry.syncRemote({{"robots", {{
+                    {"robotId", 103},
+                    {"position", {{"x", 1.2}, {"y", 0.15}, {"z", 0.55}}},
+                    {"radiusM", 0.42},
+                    {"halfHeightM", 0.48},
+                }}}});
+            }
+            setRootMotion(sentry, omegaZ * double(simTick) * 1e-3, omega);
+            combinedScanner.sample(sentry, simTick, wallNs);
+            splitScanner.sample(sentry, simTick, wallNs);
+
+            require(combinedScanner.read(combinedScans, wallNs, doRays, sweepEnd), "Expected combined read");
+            require(splitScanner.readImu(splitScans, wallNs), "Expected split readImu");
+            require(splitScans.size() == combinedScans.size() && !splitScans.empty(), "Sensor count mismatch");
+
+            // IMU must be ready and bit-identical immediately after readImu(), before any raycast runs.
+            for (size_t i = 0; i < splitScans.size(); ++i) {
+                require(splitScans[i].sensor == combinedScans[i].sensor, "Split sensor index mismatch");
+                require(splitScans[i].stamp == wallNs && splitScans[i].stamp == combinedScans[i].stamp, "Split stamp mismatch");
+                require(splitScans[i].points.empty() && !splitScans[i].endOfSweep,
+                        "readImu must not cast rays or set endOfSweep before castRays()");
+                require(splitScans[i].motion.size() == 1 && combinedScans[i].motion.size() == 1, "Expected 1 IMU motion");
+                const auto &sm0 = splitScans[i].motion[0];
+                const auto &cm0 = combinedScans[i].motion[0];
+                require(sm0.stamp == cm0.stamp && sm0.sample.gyro == cm0.sample.gyro && sm0.sample.force == cm0.sample.force,
+                        "Split readImu motion must be bit-identical to combined read");
+            }
+            ++imuDeliveredBeforeRays;
+
+            if (doRays) {
+                const auto preRayMotion = splitScans[0].motion[0];
+                splitScanner.castRays(splitScans, sweepEnd);
+                ++rayTicksChecked;
+                require(splitScans[0].motion[0].stamp == preRayMotion.stamp &&
+                            splitScans[0].motion[0].sample.gyro == preRayMotion.sample.gyro &&
+                            splitScans[0].motion[0].sample.force == preRayMotion.sample.force,
+                        "castRays must not alter previously computed IMU motion");
+                for (size_t i = 0; i < splitScans.size(); ++i) {
+                    require(splitScans[i].endOfSweep == combinedScans[i].endOfSweep, "Split endOfSweep mismatch");
+                    require(splitScans[i].points.size() == 384 && splitScans[i].points.size() == combinedScans[i].points.size(),
+                            "Split point count mismatch");
+                    for (size_t p = 0; p < splitScans[i].points.size(); ++p) {
+                        const auto &sp = splitScans[i].points[p];
+                        const auto &cp = combinedScans[i].points[p];
+                        require(sp.position == cp.position && sp.intensity == cp.intensity && sp.tag == cp.tag,
+                                "Split castRays point cloud must be bit-identical to combined read");
+                        if (sp.intensity > 0) ++totalNonZeroHits;
+                    }
+                }
+            } else {
+                for (size_t i = 0; i < splitScans.size(); ++i) {
+                    require(combinedScans[i].points.empty() && !combinedScans[i].endOfSweep,
+                            "Expected no points on odd tick");
+                }
+            }
+        }
+        require(imuDeliveredBeforeRays == 25 && rayTicksChecked == 12 && totalNonZeroHits > 0,
+                "Expected full split-phase coverage with real ray hits");
+
         std::cout << "OK  lidar_imu_test (gravity=" << staticScan.motion[0].sample.force[0] << ","
                   << staticScan.motion[0].sample.force[1] << "," << staticScan.motion[0].sample.force[2]
                   << " centripetalDiff=" << actualDiff[0] << "," << actualDiff[1] << "," << actualDiff[2]
                   << " tangentialDiff=" << actualTang[0] << "," << actualTang[1] << "," << actualTang[2]
-                  << " rtf0.5Yaw=" << integratedYaw << "/" << (endYaw - startYaw) << ")\n";
+                  << " rtf0.5Yaw=" << integratedYaw << "/" << (endYaw - startYaw)
+                  << " splitHits=" << totalNonZeroHits << ")\n";
         return 0;
     } catch (const std::exception &e) {
         std::cerr << "FAIL lidar_imu_test: " << e.what() << '\n';
