@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import '@/test/dom';
 import React, { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
@@ -170,7 +171,6 @@ describe('Strict 4-level semantic color policy across toasts & notices', () => {
 
     // Verify ToastStack renders Red-team info toast in Blue (#38B6FF / #7CE0FF), NEVER Red (#E95661),
     // and renders all 4 semantic kinds with their exact visual palette.
-    (globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
     useAppStore.getState().setScreen('arena');
     useAppStore.getState().pushToast('info', '红方基地血量已调至 5000', 3000, 'referee:base-hp:red');
     useAppStore.getState().pushToast('success', '红 3 步兵 已复活', 3000, 'referee:revive:3');

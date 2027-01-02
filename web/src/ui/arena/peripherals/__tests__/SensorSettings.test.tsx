@@ -1,16 +1,14 @@
 // @vitest-environment jsdom
 import { act } from 'react';
-import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { SensorsBridgeStatus } from '@/contracts';
-import { I18nProvider } from '@/i18n';
 import { DEFAULT_SENSORS_STATUS } from '@/store/catalog';
+import { createUiTestRoot } from '@/test';
 import { AlgorithmPeripheralsSection } from '../../AlgorithmPeripheralsSection';
 
 const configure = vi.fn();
-const loadDictionary = async () => ({});
+const { mount, unmount } = createUiTestRoot();
 let host: HTMLDivElement;
-let root: Root;
 
 async function render(overrides: Partial<SensorsBridgeStatus> = {}, unlocked = true) {
   const status: SensorsBridgeStatus = {
@@ -28,27 +26,18 @@ async function render(overrides: Partial<SensorsBridgeStatus> = {}, unlocked = t
     lidarNoiseMm: 2.5,
     ...overrides,
   };
-  await act(async () => {
-    root.render(
-      <I18nProvider language="zh-CN" loadDictionary={loadDictionary}>
-        <AlgorithmPeripheralsSection sensorsStatus={status} unlocked={unlocked} onConfigure={configure} />
-      </I18nProvider>,
-    );
-  });
+  host = await mount(
+    <AlgorithmPeripheralsSection sensorsStatus={status} unlocked={unlocked} onConfigure={configure} />,
+  );
 }
 
 beforeEach(async () => {
-  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   configure.mockClear();
-  host = document.createElement('div');
-  document.body.appendChild(host);
-  root = createRoot(host);
   await render();
 });
 
-afterEach(() => {
-  act(() => root.unmount());
-  host.remove();
+afterEach(async () => {
+  await unmount();
   vi.unstubAllGlobals();
 });
 

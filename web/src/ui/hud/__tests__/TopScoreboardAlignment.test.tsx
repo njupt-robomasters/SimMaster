@@ -7,9 +7,12 @@ import {
   MatchStage,
   type MatchSnapshot,
   type MatchTerritorySnapshot,
-  type RenderStats,
-  type SimPerformanceStats,
 } from '@/contracts';
+import {
+  TEST_PERF_STATS as BASE_PERF,
+  TEST_RENDER_STATS as BASE_RENDER_STATS,
+  makeSnapshot as baseMakeSnapshot,
+} from '@/test';
 import { useAppStore } from '@/store';
 import { ToastStack } from '@/ui/common/ToastStack';
 import { TopScoreboardBar } from '../TopScoreboardBar';
@@ -29,28 +32,6 @@ beforeEach(() => {
   return () => language.mockRestore();
 });
 
-(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-
-const BASE_RENDER_STATS: RenderStats = {
-  backendId: 'three-webgpu',
-  backendBadge: 'WebGPU',
-  gpuName: 'Test GPU',
-  fps: 60,
-  frameTimeMs: 16.6,
-  drawCalls: 20,
-  triangles: 10000,
-  activeArenaId: 'rmuc2027_7v7',
-};
-
-const BASE_PERF: SimPerformanceStats = {
-  worldTimeScale: 1,
-  localRobotTimeScale: 1,
-  physicsStepMs: 2.0,
-  physicsHz: 200,
-  isLocalSlowdownActive: false,
-  engineBackend: 'mujoco-wasm',
-};
-
 function makeTerritory(overrides: Partial<MatchTerritorySnapshot> = {}): MatchTerritorySnapshot {
   return {
     team: 'red',
@@ -66,50 +47,17 @@ function makeTerritory(overrides: Partial<MatchTerritorySnapshot> = {}): MatchTe
   };
 }
 
-function makeSnapshot(overrides: Partial<MatchSnapshot> = {}): MatchSnapshot {
-  return {
-    sequence: 1,
-    resetSequence: 1,
-    arenaId: 'rmuc2027_7v7',
-    stage: MatchStage.InProgress,
-    phaseRemainingSeconds: 300,
-    elapsedSeconds: 120,
-    redGold: 800,
-    blueGold: 800,
-    redBaseHp: 10000,
-    blueBaseHp: 10000,
-    redOutpostHp: 1000,
-    blueOutpostHp: 1000,
+const makeSnapshot = (overrides: Partial<MatchSnapshot> = {}): MatchSnapshot =>
+  baseMakeSnapshot({
     redScore: 1,
-    blueScore: 0,
     redControl: 140,
     blueControl: 60,
-    winnerTeam: 0,
-    winReasonCode: 0,
-    currentRound: 1,
-    totalRounds: 3,
-    robots: [],
     territories: [
       makeTerritory({ team: 'red', fullOwner: 'red' }),
       makeTerritory({ team: 'blue', fullOwner: 'blue' }),
     ],
-    rune: {
-      angleRad: 0,
-      direction: 1,
-      redStage: 0,
-      blueStage: 0,
-      redLitMask: 0,
-      blueLitMask: 0,
-      redRemainingSec: 0,
-      blueRemainingSec: 0,
-      isLarge: false,
-      isStopped: false,
-    },
-    customUiGraphics: [],
-    muzzleSpeedMps: 24,
     ...overrides,
-  };
-}
+  });
 
 describe('TopScoreboardBar Row 1 Unified Horizontal Axis & Row 2 Control/Gold Hierarchy', () => {
   it('aligns Row 1 to a unified horizontal centerline (centerY=40, collinear 32px Base & Outpost HP bars) with zero descending staircase offsets', () => {

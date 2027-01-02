@@ -97,7 +97,8 @@ describe('Room management while the competition feed is blocked', () => {
 it('keeps the graphics popover directly below the capsule during local slowdown', () => {
   useAppStore.getState().setScreen('arena');
   const perf = { ...useAppStore.getState().perfStats, localRobotTimeScale: 0.72, isLocalSlowdownActive: true };
-  const host = mountElement(<GlobalTopChromeView perfStatsOverride={perf} activePopover="graphics" />);
+  useAppStore.getState().setPerfStats(perf);
+  const host = mountElement(<GlobalTopChromeView activePopover="graphics" />);
   expect(host.querySelector('[data-slowdown-status]')).toBeNull();
   const capsule = find('[data-top-chrome-capsule]')!;
   expect(capsule.nextElementSibling?.contains(find('[data-quick-graphics-popover]'))).toBe(true);

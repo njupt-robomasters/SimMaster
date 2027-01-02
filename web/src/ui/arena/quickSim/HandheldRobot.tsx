@@ -11,14 +11,13 @@ import { RobotProfilePicker } from './RobotProfilePicker';
 import { useRobotProfile } from './useSimSelection';
 
 type HandheldRobotProps = Pick<QuickSimPopoverProps,
-  'onClose' | 'onOpenPlayerSettings' | 'onRobotAction' | 'onDirectParamsChange' | 'profileIdOverride'>;
+  'onClose' | 'onOpenPlayerSettings' | 'onRobotAction' | 'onDirectParamsChange'>;
 
 export function HandheldRobot({
   onClose,
   onOpenPlayerSettings,
   onRobotAction,
   onDirectParamsChange,
-  profileIdOverride,
 }: HandheldRobotProps) {
   const { t } = useI18n();
   const allowDirect = useAppStore(s => s.lobbyRules.allowDirectControl);
@@ -26,7 +25,7 @@ export function HandheldRobot({
   const matchSnapshot = useAppStore(s => s.matchSnapshot);
   const selectedTeam = useAppStore(s => s.selectedTeam);
   const selectedRobotId = useAppStore(s => s.selectedRobotId);
-  const profile = useRobotProfile('direct', profileIdOverride);
+  const profile = useRobotProfile('direct');
   const [confirmUpright, setConfirmUpright] = useState(false);
 
   const localRobot = matchSnapshot?.robots.find(

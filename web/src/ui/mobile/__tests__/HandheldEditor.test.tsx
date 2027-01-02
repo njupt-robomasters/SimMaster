@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import '@/test/dom';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
@@ -43,7 +44,6 @@ function open() {
 }
 
 beforeEach(() => {
-  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   vi.stubGlobal('innerWidth', viewport.width);
   vi.stubGlobal('innerHeight', viewport.height);
   vi.stubGlobal('matchMedia', (query: string) => ({ matches: query === '(pointer: coarse)' }));

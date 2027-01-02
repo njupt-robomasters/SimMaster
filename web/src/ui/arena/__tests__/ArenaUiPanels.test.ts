@@ -1,4 +1,7 @@
-import React from 'react';
+// @vitest-environment jsdom
+import '@/test/dom';
+import React, { act } from 'react';
+import { createRoot } from 'react-dom/client';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { RoomDirectoryEntry, RoomMemberView } from '@/contracts';
@@ -82,6 +85,34 @@ function renderWithI18n(
   return renderToStaticMarkup(
     React.createElement(I18nProvider, { language, children: node })
   );
+}
+
+function hexToRgb(hex: string): string {
+  const clean = hex.replace('#', '');
+  const r = parseInt(clean.slice(0, 2), 16);
+  const g = parseInt(clean.slice(2, 4), 16);
+  const b = parseInt(clean.slice(4, 6), 16);
+  return `rgb(${r}, ${g}, ${b})`;
+}
+
+function renderLiveHtml(
+  node: React.ReactElement,
+  language: 'zh-CN' | 'en-US' = 'zh-CN',
+): string {
+  const container = document.createElement('div');
+  document.body.appendChild(container);
+  const root = createRoot(container);
+  try {
+    act(() => {
+      root.render(React.createElement(I18nProvider, { language, children: node }));
+    });
+    return container.innerHTML || document.body.innerHTML;
+  } finally {
+    act(() => {
+      root.unmount();
+    });
+    container.remove();
+  }
 }
 
 describe('Arena Theme & Scaling helpers', () => {
@@ -248,11 +279,10 @@ describe('SSR Smoke Rendering of Arena Consoles, Popovers, P-Key & Overlays', ()
       bloomStrength: 0.115,
       bloomThreshold: 2.28,
     });
-    const fpvDetailsHtml = renderWithI18n(
+    const fpvDetailsHtml = renderLiveHtml(
       React.createElement(QuickGraphicsPopover, {
         onClose: () => {},
         defaultImagingDetailsOpen: true,
-        renderQualityOverride: useAppStore.getState().renderQuality,
       })
     );
     expect(fpvDetailsHtml).toContain('自动曝光');
@@ -280,11 +310,10 @@ describe('SSR Smoke Rendering of Arena Consoles, Popovers, P-Key & Overlays', ()
       bloomStrength: 0.035,
       bloomThreshold: 2.55,
     });
-    const hikDetailsHtml = renderWithI18n(
+    const hikDetailsHtml = renderLiveHtml(
       React.createElement(QuickGraphicsPopover, {
         onClose: () => {},
         defaultImagingDetailsOpen: true,
-        renderQualityOverride: useAppStore.getState().renderQuality,
       })
     );
     expect(hikDetailsHtml).not.toContain('自动曝光');
@@ -489,23 +518,24 @@ describe('SSR Smoke Rendering of Arena Consoles, Popovers, P-Key & Overlays', ()
     expect(idImportHtml).not.toContain('旧版');
     expect(idImportHtml).not.toContain('SMID-1');
 
-    const idProfileHtml = renderWithI18n(
+    useAppStore.getState().setIdentity({
+      version: 1,
+      algorithm: 'Ed25519',
+      publicPlayerId: '4829-1034-7261',
+      displayName: 'PemPilot',
+      publicKeyB64: 'pub',
+      privateKeyB64: 'priv',
+      identityCode:
+        '-----BEGIN PRIVATE KEY-----\nMC4CAQAwBQYDK2VwBCIEIA==\n-----END PRIVATE KEY-----',
+      createdAtIso: '2026-12-25T00:00:00.000Z',
+    });
+    const idProfileHtml = renderLiveHtml(
       React.createElement(IdentityModal, {
         isOpen: true,
         defaultTab: 'profile',
-        identityOverride: {
-          version: 1,
-          algorithm: 'Ed25519',
-          publicPlayerId: '4829-1034-7261',
-          displayName: 'PemPilot',
-          publicKeyB64: 'pub',
-          privateKeyB64: 'priv',
-          identityCode:
-            '-----BEGIN PRIVATE KEY-----\nMC4CAQAwBQYDK2VwBCIEIA==\n-----END PRIVATE KEY-----',
-          createdAtIso: '2026-12-25T00:00:00.000Z',
-        },
       })
     );
+    useAppStore.getState().setIdentity(null);
     expect(idProfileHtml).not.toContain('>4829-1034-7261<');
     expect(idProfileHtml).toContain('复制密钥');
     expect(idProfileHtml).toContain('下载密钥');
@@ -551,7 +581,7 @@ describe('SSR Smoke Rendering of Arena Consoles, Popovers, P-Key & Overlays', ()
 
     // Even when local engine is connected, version string appears strictly once (bottom-left)
     useAppStore.getState().patchCapabilities({ localEngineConnected: true });
-    const connectedMenuHtml = renderWithI18n(React.createElement(MainMenuPanel));
+    const connectedMenuHtml = renderLiveHtml(React.createElement(MainMenuPanel));
     expect(connectedMenuHtml.match(new RegExp(escapedVer, 'g'))).toHaveLength(1);
     useAppStore.getState().resetStore();
 
@@ -730,7 +760,7 @@ describe('SSR Smoke Rendering of Arena Consoles, Popovers, P-Key & Overlays', ()
       customUiGraphics: [],
       muzzleSpeedMps: 25,
     };
-    const settlementHtml = renderWithI18n(
+    const settlementHtml = renderLiveHtml(
       React.createElement(SettlementOverlay, {
         snapshot: settlementSnap,
         viewerTeam: 'red',
@@ -917,10 +947,10 @@ describe('SSR Smoke Rendering of Arena Consoles, Popovers, P-Key & Overlays', ()
 
   it('fixes P0-2/P0-3/P0-4/P0-6: data-driven fold capability, room management gating, real camera rate fallback, and adaptive hints', () => {
     // 1. P0-2: QuickSimPopover renders native "游戏直控", spinTopCw, separate fold/unfold for tunnel_sentry, and leg stances for wheel_leg
-    const tunnelPopoverHtml = renderWithI18n(
+    useAppStore.getState().setSelectedProfileId('tunnel_sentry');
+    const tunnelPopoverHtml = renderLiveHtml(
       React.createElement(QuickSimPopover, {
         onClose: () => {},
-        profileIdOverride: 'tunnel_sentry',
       }),
     );
     expect(tunnelPopoverHtml).toContain('游戏直控');
@@ -933,10 +963,10 @@ describe('SSR Smoke Rendering of Arena Consoles, Popovers, P-Key & Overlays', ()
     expect(tunnelPopoverHtml).not.toContain('>跳跃<');
     expect(tunnelPopoverHtml).not.toContain('>低腿<');
 
-    const wheelPopoverHtml = renderWithI18n(
+    useAppStore.getState().setSelectedProfileId('wheel_leg');
+    const wheelPopoverHtml = renderLiveHtml(
       React.createElement(QuickSimPopover, {
         onClose: () => {},
-        profileIdOverride: 'wheel_leg',
       }),
     );
     expect(wheelPopoverHtml).toContain('>跳跃<');
@@ -957,19 +987,18 @@ describe('SSR Smoke Rendering of Arena Consoles, Popovers, P-Key & Overlays', ()
     expect(pPanelIdleHtml).not.toContain('24.0 Mbps');
     expect(pPanelIdleHtml).toContain('>-<');
 
-    const liveSensors = {
-      ...useAppStore.getState().sensorsStatus,
+    useAppStore.getState().patchSensorsStatus({
       enabled: true,
       cameraBandwidthMbps: 18.4,
-    };
-    const pPanelLiveHtml = renderWithI18n(
+    });
+    const pPanelLiveHtml = renderLiveHtml(
       React.createElement(PlayerSettingsPanelView, {
         isOpen: true,
         onClose: () => {},
-        sensorsStatusOverride: liveSensors,
       }),
     );
     expect(pPanelLiveHtml).toContain('18.4 Mbps');
+    useAppStore.getState().resetStore();
 
     // Authority follows the current, verified host and the independent admin flag.
     const room: RoomDirectoryEntry = {
@@ -1117,20 +1146,21 @@ describe('SSR Smoke Rendering of Arena Consoles, Popovers, P-Key & Overlays', ()
     ];
 
     // 1. Starting phase: crisp starting banner + header 3-metric telemetry pill (no stale "未检测到" copy)
-    const startingPopoverHtml = renderWithI18n(
-      React.createElement(QuickSimPopover, {
-        onClose: () => {},
-        controlSourceOverride: 'mcu',
-        capabilitiesOverride: mcuCaps,
-        mcuRuntimeOverride: {
-          phase: 'starting',
-          rtf: 0,
-          loadPct: -1,
-          systemCpuPct: -1,
-          error: null,
-        },
-        mcuBoardsOverride: [],
-      }),
+    useAppStore.getState().resetStore();
+    useAppStore.getState().patchCapabilities(mcuCaps);
+    useAppStore.setState({
+      controlSource: 'mcu',
+      mcuRuntime: {
+        phase: 'starting',
+        rtf: 0,
+        loadPct: -1,
+        systemCpuPct: -1,
+        error: null,
+      },
+      mcuBoards: [],
+    });
+    const startingPopoverHtml = renderLiveHtml(
+      React.createElement(QuickSimPopover, { onClose: () => {} }),
     );
     expect(startingPopoverHtml).toContain('data-mcu-telemetry-pill');
     expect(startingPopoverHtml).toContain('启动中…');
@@ -1141,25 +1171,24 @@ describe('SSR Smoke Rendering of Arena Consoles, Popovers, P-Key & Overlays', ()
     expect(startingPopoverHtml).not.toContain('将自动');
 
     // 2. Running phase: native 3-metric header pill, McuBoardCard (SWD · OpenOCD, no .elf/CAN Hz), 3-card 算法外设, clean MCU params
-    const mcuPopoverHtml = renderWithI18n(
-      React.createElement(QuickSimPopover, {
-        onClose: () => {},
-        controlSourceOverride: 'mcu',
-        capabilitiesOverride: mcuCaps,
-        mcuRuntimeOverride: {
-          phase: 'running',
-          rtf: 0.78,
-          loadPct: 42.4,
-          systemCpuPct: 68.2,
-          error: null,
-        },
-        mcuBoardsOverride: boards,
-      }),
+    useAppStore.setState({
+      controlSource: 'mcu',
+      mcuRuntime: {
+        phase: 'running',
+        rtf: 0.78,
+        loadPct: 42.4,
+        systemCpuPct: 68.2,
+        error: null,
+      },
+      mcuBoards: boards,
+    });
+    const mcuPopoverHtml = renderLiveHtml(
+      React.createElement(QuickSimPopover, { onClose: () => {} }),
     );
     // Header 3-metric native telemetry pill (replaces old "1 板在线")
     expect(mcuPopoverHtml).toContain('data-mcu-telemetry-pill');
     expect(mcuPopoverHtml).toContain('0.78×');
-    expect(mcuPopoverHtml).toContain(`color:${SM_THEME.gold}`);
+    expect(mcuPopoverHtml).toContain(`color: ${hexToRgb(SM_THEME.gold)}`);
     expect(mcuPopoverHtml).toContain('负载 42%');
     expect(mcuPopoverHtml).toContain('CPU 68%');
     expect(mcuPopoverHtml).not.toContain('板在线');
@@ -1178,8 +1207,8 @@ describe('SSR Smoke Rendering of Arena Consoles, Popovers, P-Key & Overlays', ()
     expect(mcuPopoverHtml).toContain('data-mcu-board-fault="chassis"');
     expect(mcuPopoverHtml).toContain('Invalid ELF32 header');
     // McuBoardCard status semantics: running = green (#36D97C), stopped = neutral slate (#95ABC6)
-    expect(mcuPopoverHtml).toContain('style="color:#36D97C" data-mcu-board-status="gimbal">运行中');
-    expect(mcuPopoverHtml).toContain('style="color:#95ABC6" data-mcu-board-status="chassis">已停核');
+    expect(mcuPopoverHtml).toContain(`style="color: ${hexToRgb('#36D97C')};" data-mcu-board-status="gimbal">运行中`);
+    expect(mcuPopoverHtml).toContain(`style="color: ${hexToRgb('#95ABC6')};" data-mcu-board-status="chassis">已停核`);
 
     // 3-card collapsible 算法外设 strictly ordered: USB 串口 -> 工业相机 -> MID-360 雷达
     expect(mcuPopoverHtml).toContain('算法外设');
@@ -1207,83 +1236,83 @@ describe('SSR Smoke Rendering of Arena Consoles, Popovers, P-Key & Overlays', ()
     expect(mcuPopoverHtml).not.toContain('弹丸初速');
 
     // 3. GlobalTopChromeView phases, unmeasured FPS ("-- FPS"), and clean tooltip (no "算法外设" leak)
-    const directChromeHtml = renderWithI18n(
-      React.createElement(GlobalTopChromeView, {
-        inline: true,
-        controlSourceOverride: 'direct',
-      }),
+    useAppStore.getState().resetStore();
+    useAppStore.setState({ controlSource: 'direct' });
+    const directChromeHtml = renderLiveHtml(
+      React.createElement(GlobalTopChromeView, { inline: true }),
     );
     expect(directChromeHtml).toContain('title="战车"');
     expect(directChromeHtml).not.toContain('算法外设');
-    expect(directChromeHtml).toContain('style="color:#8DA5BF" data-top-chrome-fps="true">-- FPS');
+    expect(directChromeHtml).toContain(`style="color: ${hexToRgb('#8DA5BF')};" data-top-chrome-fps="true">-- FPS`);
     expect(directChromeHtml).not.toContain('60 FPS');
 
-    const startingChromeHtml = renderWithI18n(
-      React.createElement(GlobalTopChromeView, {
-        inline: true,
-        controlSourceOverride: 'mcu',
-        mcuRuntimeOverride: {
-          phase: 'starting',
-          rtf: 0,
-          loadPct: -1,
-          systemCpuPct: -1,
-          error: null,
-        },
-      }),
+    useAppStore.getState().resetStore();
+    useAppStore.setState({
+      controlSource: 'mcu',
+      mcuRuntime: {
+        phase: 'starting',
+        rtf: 0,
+        loadPct: -1,
+        systemCpuPct: -1,
+        error: null,
+      },
+    });
+    const startingChromeHtml = renderLiveHtml(
+      React.createElement(GlobalTopChromeView, { inline: true }),
     );
     expect(startingChromeHtml).toContain('启动中…');
-    expect(startingChromeHtml).toContain(`color:${SM_THEME.gold}`);
+    expect(startingChromeHtml).toContain(`color: ${hexToRgb(SM_THEME.gold)}`);
 
-    const idleChromeHtml = renderWithI18n(
-      React.createElement(GlobalTopChromeView, {
-        inline: true,
-        controlSourceOverride: 'mcu',
-      }),
+    useAppStore.getState().resetStore();
+    useAppStore.setState({ controlSource: 'mcu' });
+    const idleChromeHtml = renderLiveHtml(
+      React.createElement(GlobalTopChromeView, { inline: true }),
     );
     expect(idleChromeHtml).toContain('启动中…');
-    expect(idleChromeHtml).toContain(`color:${SM_THEME.gold}`);
+    expect(idleChromeHtml).toContain(`color: ${hexToRgb(SM_THEME.gold)}`);
 
-    const errorChromeHtml = renderWithI18n(
-      React.createElement(GlobalTopChromeView, {
-        inline: true,
-        controlSourceOverride: 'mcu',
-        mcuRuntimeOverride: {
-          phase: 'error',
-          rtf: 0,
-          loadPct: -1,
-          systemCpuPct: -1,
-          error: 'QEMU crashed',
-        },
-      }),
+    useAppStore.getState().resetStore();
+    useAppStore.setState({
+      controlSource: 'mcu',
+      mcuRuntime: {
+        phase: 'error',
+        rtf: 0,
+        loadPct: -1,
+        systemCpuPct: -1,
+        error: 'QEMU crashed',
+      },
+    });
+    const errorChromeHtml = renderLiveHtml(
+      React.createElement(GlobalTopChromeView, { inline: true }),
     );
     expect(errorChromeHtml).toContain('异常');
-    expect(errorChromeHtml).toContain(`color:${SM_THEME.red}`);
+    expect(errorChromeHtml).toContain(`color: ${hexToRgb(SM_THEME.red)}`);
 
-    const goldChromeHtml = renderWithI18n(
-      React.createElement(GlobalTopChromeView, {
-        inline: true,
-        controlSourceOverride: 'mcu',
-        mcuBoardsOverride: boards,
-      }),
+    useAppStore.getState().resetStore();
+    useAppStore.setState({ controlSource: 'mcu', mcuBoards: boards });
+    const goldChromeHtml = renderLiveHtml(
+      React.createElement(GlobalTopChromeView, { inline: true }),
     );
     expect(goldChromeHtml).toContain('0.78×');
-    expect(goldChromeHtml).toContain(`color:${SM_THEME.gold}`);
+    expect(goldChromeHtml).toContain(`color: ${hexToRgb(SM_THEME.gold)}`);
 
-    const redChromeHtml = renderWithI18n(
-      React.createElement(GlobalTopChromeView, {
-        inline: true,
-        controlSourceOverride: 'mcu',
-        mcuBoardsOverride: boards,
-        perfStatsOverride: {
-          ...useAppStore.getState().perfStats,
-          localRobotTimeScale: 0.45,
-          isLocalSlowdownActive: true,
-          engineBackend: 'local-native-mujoco',
-        },
-      }),
+    useAppStore.getState().resetStore();
+    useAppStore.setState({
+      controlSource: 'mcu',
+      mcuBoards: boards,
+      perfStats: {
+        ...useAppStore.getState().perfStats,
+        localRobotTimeScale: 0.45,
+        isLocalSlowdownActive: true,
+        engineBackend: 'local-native-mujoco',
+      },
+    });
+    const redChromeHtml = renderLiveHtml(
+      React.createElement(GlobalTopChromeView, { inline: true }),
     );
     expect(redChromeHtml).toContain('0.45×');
-    expect(redChromeHtml).toContain(`color:${SM_THEME.red}`);
+    expect(redChromeHtml).toContain(`color: ${hexToRgb(SM_THEME.red)}`);
+    useAppStore.getState().resetStore();
   });
 
   it('shows three reflection modes with independent quality settings and no empty detail drawer', () => {
@@ -1295,17 +1324,18 @@ describe('SSR Smoke Rendering of Arena Consoles, Popovers, P-Key & Overlays', ()
     expect(getRayTracingOptions(true)[2]).toMatchObject({ disabled: false, requiresDesktopClient: false });
     expect(getRayTracingMode(DEFAULT_RENDER_QUALITY)).toBe('planar');
     for (const mode of ['off', 'planar', 'hw'] as const) {
+      useAppStore.getState().resetStore();
       applyRayTracingMode(mode, useAppStore.getState().patchRenderQuality);
       applyQualityPreset('ultra', useAppStore.getState().patchRenderQuality);
+      useAppStore.getState().setActiveRenderBackendId(mode === 'hw' ? 'render-shm' : 'three-webgpu');
+      useAppStore.getState().patchCapabilities({
+        canUseNativeRender: mode === 'hw',
+        localEngineConnected: mode === 'hw',
+      });
       const q = useAppStore.getState().renderQuality;
       expect(getRayTracingMode(q)).toBe(mode);
-      const html = renderWithI18n(
-        React.createElement(QuickGraphicsPopover, {
-          onClose: () => {},
-          renderQualityOverride: q,
-          activeRenderBackendIdOverride: mode === 'hw' ? 'render-shm' : 'three-webgpu',
-          capabilitiesOverride: { canUseNativeRender: mode === 'hw', localEngineConnected: mode === 'hw' },
-        }),
+      const html = renderLiveHtml(
+        React.createElement(QuickGraphicsPopover, { onClose: () => {} }),
       );
       for (const { label } of webOpts) expect(html).toContain(label);
       expect(html).not.toContain('模拟光追');
@@ -1453,41 +1483,33 @@ describe('SSR Smoke Rendering of Arena Consoles, Popovers, P-Key & Overlays', ()
 
     // 5. GlobalTopChromeView renders crisp green (#36D97C) at 60/60 cap & 30/30 cap, amber on moderate drop, red on severe drop
     const baseStats = useAppStore.getState().renderStats;
-    const green60Html = renderWithI18n(
-      React.createElement(GlobalTopChromeView, {
-        inline: true,
-        renderQualityOverride: { ...DEFAULT_RENDER_QUALITY, maxFps: 60 },
-        renderStatsOverride: { ...baseStats, fps: 59.6 },
-      }),
+    useAppStore.getState().patchRenderQuality({ maxFps: 60 });
+    useAppStore.getState().setRenderStats({ ...baseStats, fps: 59.6 });
+    const green60Html = renderLiveHtml(
+      React.createElement(GlobalTopChromeView, { inline: true }),
     );
-    expect(green60Html).toContain(`style="color:${SM_THEME.greenBright}" data-top-chrome-fps="true">60 FPS`);
+    expect(green60Html).toContain(`style="color: ${hexToRgb(SM_THEME.greenBright)};" data-top-chrome-fps="true">60 FPS`);
 
-    const green30Html = renderWithI18n(
-      React.createElement(GlobalTopChromeView, {
-        inline: true,
-        renderQualityOverride: { ...DEFAULT_RENDER_QUALITY, maxFps: 30 },
-        renderStatsOverride: { ...baseStats, fps: 29.2 },
-      }),
+    useAppStore.getState().patchRenderQuality({ maxFps: 30 });
+    useAppStore.getState().setRenderStats({ ...baseStats, fps: 29.2 });
+    const green30Html = renderLiveHtml(
+      React.createElement(GlobalTopChromeView, { inline: true }),
     );
-    expect(green30Html).toContain(`style="color:${SM_THEME.greenBright}" data-top-chrome-fps="true">29 FPS`);
+    expect(green30Html).toContain(`style="color: ${hexToRgb(SM_THEME.greenBright)};" data-top-chrome-fps="true">29 FPS`);
 
-    const yellowHtml = renderWithI18n(
-      React.createElement(GlobalTopChromeView, {
-        inline: true,
-        renderQualityOverride: { ...DEFAULT_RENDER_QUALITY, maxFps: 60 },
-        renderStatsOverride: { ...baseStats, fps: 46 },
-      }),
+    useAppStore.getState().patchRenderQuality({ maxFps: 60 });
+    useAppStore.getState().setRenderStats({ ...baseStats, fps: 46 });
+    const yellowHtml = renderLiveHtml(
+      React.createElement(GlobalTopChromeView, { inline: true }),
     );
-    expect(yellowHtml).toContain(`style="color:${SM_THEME.gold}" data-top-chrome-fps="true">46 FPS`);
+    expect(yellowHtml).toContain(`style="color: ${hexToRgb(SM_THEME.gold)};" data-top-chrome-fps="true">46 FPS`);
 
-    const redHtml = renderWithI18n(
-      React.createElement(GlobalTopChromeView, {
-        inline: true,
-        renderQualityOverride: { ...DEFAULT_RENDER_QUALITY, maxFps: 60 },
-        renderStatsOverride: { ...baseStats, fps: 28 },
-      }),
+    useAppStore.getState().patchRenderQuality({ maxFps: 60 });
+    useAppStore.getState().setRenderStats({ ...baseStats, fps: 28 });
+    const redHtml = renderLiveHtml(
+      React.createElement(GlobalTopChromeView, { inline: true }),
     );
-    expect(redHtml).toContain(`style="color:${SM_THEME.red}" data-top-chrome-fps="true">28 FPS`);
+    expect(redHtml).toContain(`style="color: ${hexToRgb(SM_THEME.red)};" data-top-chrome-fps="true">28 FPS`);
 
     // 6. RefereeActionGrid uses official RoboMaster Prep Stage colors (#55B59C, #EF3B31) & Props amber (#D69848)
     const refHtml = renderWithI18n(React.createElement(HudConsole, { defaultTab: 'referee' }));

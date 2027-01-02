@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import '@/test/dom';
 import React, { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { renderToStaticMarkup } from 'react-dom/server';
@@ -45,7 +46,6 @@ import { PositionIndicatorsOverlay } from '@/ui/panels/PositionIndicatorsOverlay
 import { Vt13Overlay } from '@/ui/panels/Vt13Overlay';
 import { ArenaEscConfirmModal } from '@/ui/settings/ArenaEscConfirmModal';
 
-(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 const CJK_RE = /[\u4e00-\u9fff]/;
 
@@ -337,8 +337,9 @@ describe('Issue #98 — Full Bilingual (en-US / zh-CN) Convergence Regression Au
     const leaseHtml = renderEnMarkup(<ControlLeaseBanner />);
     assertZeroCjk(stripHtmlTags(leaseHtml), 'ControlLeaseBanner');
 
-    const idHtml = renderEnMarkup(<IdentityModal isOpen onClose={() => {}} defaultTab="create" identityOverride={null} />);
-    assertZeroCjk(stripHtmlTags(idHtml), 'IdentityModal');
+    useAppStore.setState({ identity: null });
+    const idHost = mountEn(<IdentityModal isOpen onClose={() => {}} defaultTab="create" />);
+    assertZeroCjk(idHost.textContent ?? '', 'IdentityModal');
 
     const roomHtml = renderEnMarkup(<HudRoomPanel inline />);
     assertZeroCjk(stripHtmlTags(roomHtml), 'HudRoomPanel');

@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import '@/test/dom';
 import { act, Profiler } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -18,7 +19,6 @@ import { MobileTouchControls } from '../MobileTouchControls';
 import { TouchLayoutEditor } from '../TouchLayoutEditor';
 import { dispatchPointer, mockElementRect } from './touchFixtures';
 
-(globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 const WHEEL_LEG_ACTIONS: readonly RobotControllerActionSpec[] = [
   { id: 'jump', label: { 'zh-CN': '跳跃', 'en-US': 'Jump' }, kind: 'momentary', defaultKey: 'Space', mobileIcon: 'jump' },
@@ -304,7 +304,7 @@ describe('Issue #97 — Unified Tablet/Phone Touch Controls, Hot-Path Perf & Res
 
     // 2. Oscilloscope3dMarkerTab uses adaptive h-full instead of fixed h-[472px]
     act(() => {
-      root.render(<Oscilloscope3dMarkerTab profileId="wheel_leg" robotId={3} liveRobotOverride={null} />);
+      root.render(<Oscilloscope3dMarkerTab profileId="wheel_leg" robotId={3} />);
     });
     const markerTab = container.querySelector('[data-scope-3d-marker-tab]')!;
     expect(markerTab.className).toContain('h-full');

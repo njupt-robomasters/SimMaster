@@ -1,6 +1,5 @@
 // @vitest-environment jsdom
 import { act } from 'react';
-import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { App, preloadSettingsOverlay } from '@/App';
 import type { DesktopRoomExitRequest } from '@/contracts/DesktopBridge';
@@ -11,6 +10,7 @@ import { recoveryRoom } from '@/net/__tests__/roomRecoveryFixture';
 import { CONNECT_TIMEOUT_MS, SIGNAL_OFFLINE_MS } from '@/net/netConstants';
 import { APP_VERSION, RoomCommandKind } from '@/net/ProtoCodec';
 import { useAppStore } from '@/store';
+import { createUiTestRoot } from '@/test';
 
 vi.mock('@/app/SimMasterRuntime', () => ({
   simMasterRuntime: {
@@ -33,14 +33,13 @@ vi.mock('@/ui/ArenaViewport', async () => {
   };
 });
 
-(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
-let root: Root;
+const { mount: mountUi, unmount } = createUiTestRoot();
 let container: HTMLDivElement;
 const query = (selector: string) => container.querySelector<HTMLElement>(selector);
 
 async function mount() {
-  await act(async () => root.render(<App />));
+  container = await mountUi(<App />, null);
 }
 
 async function click(selector: string) {
@@ -69,14 +68,10 @@ beforeEach(() => {
   HTMLDialogElement.prototype.close = function () { this.open = false; };
   useAppStore.getState().resetStore();
   useAppStore.setState({ language: 'zh-CN', screen: 'arena' });
-  container = document.createElement('div');
-  document.body.appendChild(container);
-  root = createRoot(container);
 });
 
-afterEach(() => {
-  act(() => root.unmount());
-  container.remove();
+afterEach(async () => {
+  await unmount();
   vi.useRealTimers();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();

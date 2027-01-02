@@ -52,7 +52,6 @@ function PlayerControls() {
 }
 
 beforeEach(() => {
-  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   state().resetStore();
   useAppStore.setState({
     screen: 'arena', selectedTeam: 'red', selectedRobotId: 3, arenaId: 'rmuc2027_7v7',

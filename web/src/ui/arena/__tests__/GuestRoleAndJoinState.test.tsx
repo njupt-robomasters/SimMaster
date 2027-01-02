@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import '@/test/dom';
 import React, { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -17,7 +18,6 @@ beforeEach(() => {
   return () => language.mockRestore();
 });
 
-(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 const JOINING_ROOM: RoomDirectoryEntry = {
   protocolVersion: APP_VERSION,
@@ -86,7 +86,7 @@ afterEach(() => {
   mountHost = null;
 });
 
-describe('WT-55: Guest Joining Role Truth (NEVER Falsely Displays 房主)', () => {
+describe('Guest Joining Role Truth (never displays host role while joining)', () => {
   it('shows 连接中… (NEVER 房主), disables host/fairness actions, displays diagnostic + retry on error, and converges to 成员 when Host joins', () => {
     useAppStore.getState().setIdentity({
       version: 1,

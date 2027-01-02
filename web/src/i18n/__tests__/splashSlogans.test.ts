@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import '@/test/dom';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -52,7 +53,6 @@ const EXPECTED_ZH_SLOGANS = [
   '我们进度完蛋了😭',
 ];
 
-(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 let hostEl: HTMLDivElement | null = null;
 let root: Root | null = null;

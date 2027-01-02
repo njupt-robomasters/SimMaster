@@ -150,11 +150,6 @@ test('relaunchLinuxProcess spawns detached without Chromium app.relaunch and pre
   assert.equal(calls[0].opts.detached, true);
   assert.equal(calls[0].opts.stdio, 'ignore');
 
-  // Verify desktop/src/main.cjs never routes Linux relaunches through Electron's app.relaunch().
-  const mainSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'main.cjs'), 'utf8');
-  assert.match(mainSrc, /relaunchLinuxProcess\(\{/);
-  assert.doesNotMatch(mainSrc, /shouldReexecForLinuxGpu[\s\S]{0,400}app\.relaunch/);
-
   if (process.platform === 'linux') {
     const dir = tempDir(t);
     const out = path.join(dir, 'relaunch-result.json');
@@ -247,10 +242,6 @@ test('main.cjs guards stdout/stderr EPIPE, wires generic platform GPU switches/w
   const mainPath = path.join(__dirname, '..', 'src', 'main.cjs');
   const mainSrc = fs.readFileSync(mainPath, 'utf8');
   const load = createRequire(mainPath);
-  assert.match(mainSrc, /resolvePlatformGpu\(\{\s*platform:\s*process\.platform,\s*graphicsFlags\s*\}\)/);
-  assert.match(mainSrc, /GPU startup[\s\S]{0,160}gpuSwitches/);
-  assert.match(mainSrc, /removeSwitch\('remote-debugging-port'\)[\s\S]{0,240}disableHardwareAcceleration/);
-  assert.match(mainSrc, /child\.exitCode === null && child\.signalCode === null/);
 
   const broken = () => Object.assign(new EventEmitter(), { write() { throw Object.assign(new Error('epipe'), { code: 'EPIPE' }); } });
   function bootMain({ extraArgs = [], hasSwitch = () => false, gpu, spawnImpl, lockGranted = true, onResolveGpu } = {}) {

@@ -18,7 +18,6 @@ import {
   resolveTargetCameraFps,
 } from '../AlgorithmPeripheralsSection';
 
-(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 const { mount, unmount } = createUiTestRoot();
 

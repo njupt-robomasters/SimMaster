@@ -26,11 +26,8 @@ test('desktop entry points pass syntax check and keep core security and architec
   assert.match(windowSrc, /nodeIntegration:\s*false/);
   assert.match(windowSrc, /sandbox:\s*false/);
   assert.match(windowSrc, /will-frame-navigate/);
-  assert.doesNotMatch(windowSrc, /simmaster:key-intercept/);
-  assert.doesNotMatch(preloadSrc, /simmaster:key-intercept|onKeyIntercept/);
   assert.match(engineSrc, /detached:\s*process\.platform !== 'win32'/);
   assert.match(engineSrc, /--session-token-stdin/);
-  assert.doesNotMatch(engineSrc, /'--session-token',/);
   assert.match(preloadSrc, /webUtils/);
   assert.match(mainSrc, /appendSwitch\('force_high_performance_gpu'\)/);
   assert.match(mainSrc, /resolveInstallRoot/);

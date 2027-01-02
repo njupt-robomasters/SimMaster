@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import '@/test/dom';
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, expect, it, vi } from 'vitest';
@@ -21,7 +22,6 @@ afterEach(() => {
 it('pauses heartbeats while hidden, resumes immediately and hides on failure', async () => {
   vi.useFakeTimers();
   vi.stubEnv('DEV', false);
-  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   vi.stubGlobal('location', new URL('https://simmaster.app/'));
   const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(false);
   const fetchStats = vi.fn(async () => Response.json({ online: 2, todayDau: 3, totalUniqueVisitors: 5 }));
@@ -51,7 +51,6 @@ it('pauses heartbeats while hidden, resumes immediately and hides on failure', a
 
 it('shares one client ID across desktop tabs using the production origin', async () => {
   vi.stubEnv('DEV', false);
-  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   vi.stubGlobal('location', new URL('simmaster://app/'));
   vi.spyOn(document, 'hidden', 'get').mockReturnValue(false);
   const ids: string[] = [];

@@ -38,7 +38,6 @@ function gesturePrevented() {
 }
 
 beforeEach(() => {
-  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   pointer.matches = true;
   vi.stubGlobal('matchMedia', (query: string) => query === '(pointer: coarse)' ? pointer : { matches: false });
   vi.stubGlobal('screen', { orientation: { lock, unlock } });

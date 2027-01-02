@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import '@/test/dom';
 import { createHash } from 'node:crypto';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
@@ -36,7 +37,6 @@ import {
 import { SimMasterRuntime } from '../../SimMasterRuntime';
 import { LocalEngineBridge } from '../LocalEngineBridge';
 
-(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 function makeWelcomePayload(overrides: Partial<EngineWelcomePayload> = {}): EngineWelcomePayload {
   return {
@@ -892,6 +892,14 @@ describe('Desktop first-boot native render cold-boot fixes', () => {
     expect(sortMcuBoardsUpperFirst(unsortedBoards).map((b) => b.boardId)).toEqual(['gimbal', 'chassis']);
 
     useAppStore.getState().patchSensorsStatus({ cdcSerialEnabled: true, cdcSerialAttached: true });
+    useAppStore.getState().patchCapabilities({
+      isElectronShell: true,
+      localEngineConnected: true,
+      availableMcuBackends: ['qemu'],
+      canUseOpenOcd: true,
+      canBridgeWslSensors: true,
+    });
+    useAppStore.setState({ controlSource: 'mcu', mcuBoards: unsortedBoards });
     hostEl = document.createElement('div');
     document.body.appendChild(hostEl);
     root = createRoot(hostEl);
@@ -899,17 +907,7 @@ describe('Desktop first-boot native render cold-boot fixes', () => {
       root!.render(
         <I18nProvider language="zh-CN">
           <>
-            <QuickSimPopover
-              onClose={() => {}}
-              controlSourceOverride="mcu"
-              mcuBoardsOverride={unsortedBoards}
-              capabilitiesOverride={{
-                isElectronShell: true,
-                localEngineConnected: true,
-                availableMcuBackends: ['qemu'], canUseOpenOcd: true,
-                canBridgeWslSensors: true,
-              }}
-            />
+            <QuickSimPopover onClose={() => {}} />
             <AlgorithmPeripheralsSection
               sensorsStatus={{
                 ...useAppStore.getState().sensorsStatus,

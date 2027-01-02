@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import '@/test/dom';
 import React from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { act } from 'react';
@@ -11,7 +12,6 @@ beforeEach(() => {
   return () => language.mockRestore();
 });
 
-(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 function makeSettledSnapshot(overrides: Partial<MatchSnapshot> = {}): MatchSnapshot {
   return {

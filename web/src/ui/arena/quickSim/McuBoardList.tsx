@@ -3,7 +3,6 @@ import { AlertTriangle } from 'lucide-react';
 import type { McuBoardTelemetry } from '@/contracts';
 import { useI18n } from '@/i18n';
 import { useAppStore } from '@/store';
-import type { McuRuntimeTelemetry } from '@/store/types';
 import { McuBoardCard, sortMcuBoardsUpperFirst, type McuBoardCardProps } from '../McuBoardCard';
 
 function resolvePickedElfFilePath(file: File): string {
@@ -18,20 +17,17 @@ function resolvePickedElfFilePath(file: File): string {
 interface BoardSelection {
   selectedProfileId: string;
   canUseOpenOcd: boolean;
-  mcuRuntimeOverride?: McuRuntimeTelemetry;
-  mcuBoardsOverride?: McuBoardTelemetry[];
 }
 
 function useMcuBoardControls({
-  selectedProfileId, canUseOpenOcd, mcuRuntimeOverride, mcuBoardsOverride,
+  selectedProfileId, canUseOpenOcd,
 }: BoardSelection) {
   const { t } = useI18n();
   const commands = useAppStore((s) => s.commands);
   const pushToast = useAppStore((s) => s.pushToast);
-  const mcuPhase = useAppStore((s) => (mcuRuntimeOverride ?? s.mcuRuntime).phase);
-  const mcuError = useAppStore((s) => (mcuRuntimeOverride ?? s.mcuRuntime).error);
-  const storeMcuBoards = useAppStore((s) => s.mcuBoards);
-  const mcuBoards = mcuBoardsOverride ?? storeMcuBoards;
+  const mcuPhase = useAppStore((s) => s.mcuRuntime.phase);
+  const mcuError = useAppStore((s) => s.mcuRuntime.error);
+  const mcuBoards = useAppStore((s) => s.mcuBoards);
   // Until the user edits, the path belongs to live board telemetry. SWD can
   // replace the active image while this drawer is open.
   const [flash, setFlash] = useState<{ profileId: string; boardId: string; path?: string } | null>(null);

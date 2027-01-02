@@ -55,7 +55,6 @@ beforeEach(() => {
 });
 
 // Enable React 19 act environment for jsdom
-(globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 function setNativeInputValue(
   input: HTMLInputElement | HTMLSelectElement,

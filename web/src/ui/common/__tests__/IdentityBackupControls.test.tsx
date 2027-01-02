@@ -25,7 +25,6 @@ const identity: LocalIdentityRecord = {
 const { mount, unmount } = createUiTestRoot();
 
 beforeEach(() => {
-  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   useAppStore.getState().resetStore();
   useAppStore.getState().setIdentity(identity);
 });

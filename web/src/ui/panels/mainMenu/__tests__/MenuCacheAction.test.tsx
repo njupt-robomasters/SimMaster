@@ -9,7 +9,6 @@ const { mount, unmount } = createUiTestRoot();
 const { clearNonIdentityWebCaches } = useAppStore.getState();
 
 beforeEach(() => {
-  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   useAppStore.getState().resetStore();
 });
 

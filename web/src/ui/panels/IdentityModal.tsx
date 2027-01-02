@@ -24,7 +24,6 @@ export interface IdentityModalProps {
   isOpen?: boolean;
   onClose?: () => void;
   defaultTab?: IdentityTab;
-  identityOverride?: PlayerIdentityRecord | null;
   onIdentityReady?: (identity: PlayerIdentityRecord) => void | Promise<void>;
 }
 
@@ -36,14 +35,12 @@ export function IdentityModal({
   isOpen: controlledOpen,
   onClose: controlledClose,
   defaultTab,
-  identityOverride,
   onIdentityReady,
 }: IdentityModalProps) {
   const { t, language } = useI18n();
   const storeOpen = useAppStore((s) => s.openOverlays.identityModal);
   const isOpen = controlledOpen ?? storeOpen;
-  const storeIdentity = useAppStore((s) => s.identity);
-  const identity = identityOverride !== undefined ? identityOverride : storeIdentity;
+  const identity = useAppStore((s) => s.identity);
   const pendingIdentityAction = useAppStore((s) => s.pendingIdentityAction);
   const setIdentity = useAppStore((s) => s.setIdentity);
   const consumePendingIdentityAction = useAppStore((s) => s.consumePendingIdentityAction);

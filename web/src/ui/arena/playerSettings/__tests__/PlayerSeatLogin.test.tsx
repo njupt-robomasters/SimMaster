@@ -12,7 +12,6 @@ const { mount, unmount } = createUiTestRoot();
 const store = useAppStore.getState;
 
 beforeEach(() => {
-  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   clearUserPreferences();
   store().resetStore();
   useAppStore.setState({

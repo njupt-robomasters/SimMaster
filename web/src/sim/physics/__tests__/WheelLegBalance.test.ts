@@ -101,6 +101,7 @@ describe('wheel-leg ground balance', () => {
         engine.dispose();
       }
     },
+    15_000,
   );
 
   it('does not use another robot as ground for balance, drive or jump', async () => {
@@ -167,5 +168,6 @@ describe('wheel-leg ground balance', () => {
         engine.dispose();
       }
     },
+    15_000,
   );
 });

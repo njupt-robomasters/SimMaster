@@ -20,7 +20,6 @@ import { APP_VERSION } from '@/net/ProtoCodec';
 import { clearMarkers } from '@/ui/panels/oscilloscope/markerSelectionStore';
 import { updateDirectParams } from '@/ui/viewport/arenaCommands';
 
-(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 const { mount, unmount } = createUiTestRoot();
 
@@ -112,8 +111,9 @@ describe('Native Parity UI & Controls Suite', () => {
     const action = vi.fn();
     const bypass = vi.spyOn(simMasterRuntime.engineBridge, 'sendPlayerAction').mockReturnValue(true);
     useAppStore.getState().patchLobbyRules({ allowRobotUpright: true });
+    useAppStore.setState({ controlSource: source });
     const container = await mount(
-      <QuickSimPopover onClose={vi.fn()} controlSourceOverride={source} onRobotAction={action} />,
+      <QuickSimPopover onClose={vi.fn()} onRobotAction={action} />,
     );
     const button = Array.from(container.querySelectorAll('button')).find((el) => el.textContent?.trim() === '一键扶正')!;
     await click(button);
@@ -143,10 +143,11 @@ describe('Native Parity UI & Controls Suite', () => {
         setMcuElectricalConfig: (p) => engineBridge.setMcuElectricalConfig(p),
       });
     }
+    useAppStore.getState().patchCapabilities({ localEngineConnected: true, availableMcuBackends: ['qemu'] });
+    useAppStore.setState({ controlSource: 'mcu' });
     const container = await mount(
-      <QuickSimPopover onClose={vi.fn()} controlSourceOverride="mcu"
-        onDirectParamsChange={mode === 'arena' ? updateDirectParams : undefined}
-        capabilitiesOverride={{ localEngineConnected: true, availableMcuBackends: ['qemu'] }} />,
+      <QuickSimPopover onClose={vi.fn()}
+        onDirectParamsChange={mode === 'arena' ? updateDirectParams : undefined} />,
     );
     try {
       expect(container.querySelector('input[aria-label="弹丸初速"]')).toBeNull();
@@ -373,17 +374,14 @@ describe('Native Parity UI & Controls Suite', () => {
       leaseEpoch: 1,
     });
 
-    const container = await mount(
-      <QuickSimPopover
-        onClose={() => {}}
-        controlSourceOverride="mcu"
-        capabilitiesOverride={{
-          localEngineConnected: true,
-          availableMcuBackends: ['qemu'], canUseOpenOcd: true,
-          canBridgeWslSensors: true,
-        }}
-      />,
-    );
+    useAppStore.getState().patchCapabilities({
+      localEngineConnected: true,
+      availableMcuBackends: ['qemu'],
+      canUseOpenOcd: true,
+      canBridgeWslSensors: true,
+    });
+    useAppStore.setState({ controlSource: 'mcu' });
+    const container = await mount(<QuickSimPopover onClose={() => {}} />);
     const energyCard = container.querySelector('[data-sim-card="mcu-energy"]');
     expect(energyCard?.textContent).toContain('车轮摩擦');
     expect(energyCard?.textContent).toContain('供电电压');

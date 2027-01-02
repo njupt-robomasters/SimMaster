@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import '@/test/dom';
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { expect, it, vi } from 'vitest';
@@ -8,7 +9,6 @@ import { RefereeTerritoryKind } from '@/sim/referee/RuleSet2027';
 import { UnderGoldCaptureBanners } from '../../UnderGoldCaptureBanners';
 
 it('anchors capture interpolation to changed progress and suspends the live clock during previews and pauses', () => {
-  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   let now = 1000;
   let nextFrame = 0;
   const pending = new Map<number, FrameRequestCallback>();

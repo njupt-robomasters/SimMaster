@@ -179,9 +179,10 @@ describe('Quick simulation and supply', () => {
   });
 
   it('dims pending sensor switches only once when the sensor bridge is available', async () => {
-    useAppStore.getState().patchCapabilities({ canBridgeWslSensors: false });
+    useAppStore.getState().patchCapabilities({ availableMcuBackends: ['qemu'], canBridgeWslSensors: false });
+    useAppStore.getState().setControlSource('mcu');
     const simContainer = await mount(
-      <QuickSimPopover onClose={() => {}} controlSourceOverride="mcu" />,
+      <QuickSimPopover onClose={() => {}} />,
     );
     expect(simContainer.querySelector('[data-sim-sensors-section]')).toBeNull();
     act(() => {

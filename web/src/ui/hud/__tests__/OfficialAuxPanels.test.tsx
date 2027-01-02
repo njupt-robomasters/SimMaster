@@ -8,6 +8,7 @@ import {
   type MatchRobotSnapshot,
   type MatchSnapshot,
 } from '@/contracts';
+import { makeRobot as baseMakeRobot } from '@/test';
 import type { MinimapRobotPose } from '../hudTypes';
 import { BigMapOverlay } from '../overlays/BigMapOverlay';
 import { TabMatchStatsModal } from '../overlays/TabMatchStatsModal';
@@ -28,47 +29,13 @@ beforeEach(() => {
   return () => language.mockRestore();
 });
 
-(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-
-function makeRobot(overrides: Partial<MatchRobotSnapshot> = {}): MatchRobotSnapshot {
-  return {
-    robotId: 3,
-    team: 'red',
-    profileId: 'wheel_leg',
-    hp: 200,
-    maxHp: 200,
-    level: 1,
-    experience: 0,
+const makeRobot = (overrides: Partial<MatchRobotSnapshot> = {}): MatchRobotSnapshot =>
+  baseMakeRobot({
     ammoRemaining: 50,
-    ammoReserve: 0,
-    currentHeat: 0,
-    heatLimit: 100,
-    coolingRate: 20,
     chassisPowerWatts: 40,
     chassisPowerLimitWatts: 45,
-    superCapEnergyRatio: 1,
-    chassisCutSeconds: 0,
-    overpowerRemainingSeconds: 0,
-    respawnRemainingSeconds: 0,
-    respawnTotalSeconds: 15,
-    invulnerableSeconds: 0,
-    weaknessRemainingSeconds: 0,
-    fireLockRemainingSeconds: 0,
-    isAlive: true,
-    isOnline: true,
-    isDisabled: false,
-    isHeatLocked: false,
-    isRedCardEjected: false,
-    yellowCards: 0,
-    inSupplyZone: true,
-    damageDealt: 0,
-    kills: 0,
-    rfidMask1: 0,
-    rfidMask2: 0,
-    buffs: [],
     ...overrides,
-  };
-}
+  });
 
 function makeFull7v7Snapshot(overrides: Partial<MatchSnapshot> = {}): MatchSnapshot {
   return {
