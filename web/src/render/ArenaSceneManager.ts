@@ -75,7 +75,7 @@ export class ArenaSceneManager {
     this.maxAnisotropy = Math.min(16, Math.max(1, maxAnisotropy));
     this.disposals = new SceneDisposals(isWebGpu);
     this.catalog = new ArenaAssets(loader, assets, isWebGpu, this.maxAnisotropy, this.disposals);
-    this.venueSurfaces = new ArenaSurfaces(this.maxAnisotropy, this.disposals);
+    this.venueSurfaces = new ArenaSurfaces(this.maxAnisotropy, this.disposals, this.isWebGpu);
 
     this.arenaGroup.name = 'ArenaRoot';
     this.venueGroup.name = 'VenueRoot';
@@ -294,7 +294,7 @@ export class ArenaSceneManager {
     this.arenaGroup.visible = this.propsGroup.visible = false;
     if (!reuseVenue) this.venueGroup.visible = false;
 
-    const surfaces = new ArenaSurfaces(this.maxAnisotropy, this.disposals);
+    const surfaces = new ArenaSurfaces(this.maxAnisotropy, this.disposals, this.isWebGpu);
     if (lab) {
       this.activate(new ArenaContents(arenaId, '', surfaces, { halfW: 16, halfD: 16 }));
       this.envAndLighting.configureLightingMode(true);

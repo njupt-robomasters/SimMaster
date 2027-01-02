@@ -102,12 +102,13 @@ class Session {
     struct Process;
     std::unique_ptr<Process> process;
     fs::path state;
-    std::function<Strings()> launcher;
+    std::function<Strings()> launcher, fallbackLauncher;
     bool blocked = false;
     Clock::time_point blockedAt{};
     void ensureStarted(std::chrono::milliseconds authTimeout);
 public:
-    explicit Session(fs::path state, std::function<Strings()> launcher = {});
+    explicit Session(fs::path state, std::function<Strings()> launcher = {},
+                     std::function<Strings()> fallbackLauncher = {});
     ~Session();
     void allowRetry(Clock::time_point requestedAt = Clock::now());
     Json request(const Strings &args, const Ready &ready = {}, bool closing = false);

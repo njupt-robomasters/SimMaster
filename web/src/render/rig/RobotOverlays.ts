@@ -83,7 +83,7 @@ function createContactShadowTexture(): THREE.CanvasTexture {
   return tex;
 }
 
-function createOverheadBar(robotId: number): OverheadBarHandle {
+function createOverheadBar(robotId: number, isWebGpu: boolean): OverheadBarHandle {
   const mkSlot = () => {
     const canvas = createCanvas2D(320, 64);
     const ctx = typeof canvas.getContext === 'function' ? canvas.getContext('2d') : null;
@@ -104,7 +104,7 @@ function createOverheadBar(robotId: number): OverheadBarHandle {
     depthWrite: false,
     toneMapped: false,
   });
-  tagRobotDynamicCacheKey(mat, `robot-overhead-hp:${robotId}`);
+  if (isWebGpu) tagRobotDynamicCacheKey(mat, `robot-overhead-hp:${robotId}`);
   const sprite = new THREE.Sprite(mat);
   sprite.name = 'RobotOverheadHealthBar';
   sprite.userData.isOverheadHealthBar = true;
@@ -287,8 +287,10 @@ export class RobotOverlays {
   private roofHeightM = 0.36;
   private shadowDiameterM = 0;
 
-  constructor(private readonly root: THREE.Group, robotId: number, shadows: RobotShadows) {
-    this.bar = createOverheadBar(robotId);
+  constructor(
+    private readonly root: THREE.Group, robotId: number, shadows: RobotShadows, isWebGpu = true,
+  ) {
+    this.bar = createOverheadBar(robotId, isWebGpu);
     this.shadow = shadows.createMesh();
     root.add(this.bar.sprite, this.shadow);
   }

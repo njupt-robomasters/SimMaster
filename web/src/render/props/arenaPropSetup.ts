@@ -344,6 +344,7 @@ export function prepareInteractivePropLightTarget(
   joint: number,
   disposableSink: Array<{ dispose(): void }>,
   armorAtlas?: THREE.Texture,
+  isWebGpu = true,
 ): ArenaPropLightTarget {
   let hpDataStrip: HpDataStrip | undefined;
   let crystalStrip: CrystalSleeveStrip | undefined;
@@ -368,14 +369,14 @@ export function prepareInteractivePropLightTarget(
   if (lightRole === ARMOR_ROLE.base || lightRole === ARMOR_ROLE.outpost) {
     if (!armorAtlas) throw new Error('Missing armor atlas for light role ' + lightRole);
     configureArmorScreen(cloned, armorAtlas);
-    tagDynamicEmissiveCacheKey(cloned, `t${team}:r${lightRole}:s${slot}`);
+    if (isWebGpu) tagDynamicEmissiveCacheKey(cloned, `t${team}:r${lightRole}:s${slot}`);
   } else if (lightRole === 10) {
     if (baked) {
       crystalStrip = createCrystalSleeveStrip(disposableSink);
       updateCrystalSleeveStrip(crystalStrip, 1.0, 0.0);
       cloned.emissiveMap = crystalStrip.emissiveTexture;
       cloned.alphaMap = crystalStrip.alphaTexture;
-      tagDynamicEmissiveCacheKey(cloned, `t${team}:r${lightRole}:s${slot}`);
+      if (isWebGpu) tagDynamicEmissiveCacheKey(cloned, `t${team}:r${lightRole}:s${slot}`);
     }
     cloned.transparent = true;
     cloned.depthWrite = false;
@@ -405,7 +406,7 @@ export function prepareInteractivePropLightTarget(
       cloned.emissiveMap = hpDataStrip.texture;
       hasVerticalHpStrip = true;
     }
-    tagDynamicEmissiveCacheKey(cloned, `t${team}:r${lightRole}:s${slot}`);
+    if (isWebGpu) tagDynamicEmissiveCacheKey(cloned, `t${team}:r${lightRole}:s${slot}`);
     cloned.roughness = withHotCore ? 0.24 : 0.28;
     cloned.metalness = 0.0;
     cloned.envMapIntensity = 0.45;
@@ -416,7 +417,7 @@ export function prepareInteractivePropLightTarget(
     // Even dark blades need their final shader and binding during the initial scene compile.
     if (baked) runeDisplay = createRuneDisplay(disposableSink);
     cloned.emissiveMap = runeDisplay?.texture ?? null;
-    tagDynamicEmissiveCacheKey(cloned, `t${team}:r${lightRole}:s${slot}`);
+    if (isWebGpu) tagDynamicEmissiveCacheKey(cloned, `t${team}:r${lightRole}:s${slot}`);
     cloned.roughness = lightRole === 14 ? 0.24 : 0.22;
     cloned.metalness = 0.02;
     cloned.envMapIntensity = lightRole === 14 ? 0.28 : 0.55;

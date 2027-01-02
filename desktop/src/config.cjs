@@ -2,7 +2,8 @@
 
 const fs = require('node:fs');
 const path = require('node:path');
-const { LINUX_GPU_REEXEC_ENV, linuxPrimeEnv } = require('./linux-gpu.cjs');
+const { LINUX_GPU_REEXEC_ENV } = require('./linux-gpu.cjs');
+const { PLATFORM_GPU_ENV_KEYS, buildPlatformGpuEnv } = require('./platform/index.cjs');
 
 const DEFAULT_DESKTOP_CONFIG = {
   version: 1,
@@ -10,15 +11,7 @@ const DEFAULT_DESKTOP_CONFIG = {
   windowBounds: { width: 1440, height: 900 },
 };
 
-const MANAGED_GPU_ENV_KEYS = Object.freeze([
-  'SHIM_MCCOMPAT',
-  'DXGI_GPU_PREFERENCE',
-  'DRI_PRIME',
-  '__NV_PRIME_RENDER_OFFLOAD',
-  '__GLX_VENDOR_LIBRARY_NAME',
-  '__NV_PRIME_RENDER_OFFLOAD_PROVIDER',
-  '__VK_LAYER_NV_optimus',
-]);
+const MANAGED_GPU_ENV_KEYS = PLATFORM_GPU_ENV_KEYS;
 
 function portableUserData({ executable, platform, appData, version, override }) {
   if (override) return path.resolve(override);
@@ -185,21 +178,17 @@ function parseEngineListeningPort(line) {
   return Number.isInteger(port) && port > 0 && port <= 65535 ? port : null;
 }
 
-function buildGpuEnv(platform = process.platform, linuxGpu) {
-  if (platform === 'linux') return linuxPrimeEnv(linuxGpu);
-  if (platform === 'win32') {
-    return { SHIM_MCCOMPAT: '0x800000001', DXGI_GPU_PREFERENCE: 'high-performance' };
-  }
-  return {};
+function buildGpuEnv(platform = process.platform, gpuInfo) {
+  return buildPlatformGpuEnv(platform, gpuInfo);
 }
 
 function clearGpuEnv(env) {
   for (const key of MANAGED_GPU_ENV_KEYS) delete env[key];
 }
 
-function applyGpuEnv(targetEnv, platform = process.platform, linuxGpu) {
+function applyGpuEnv(targetEnv, platform = process.platform, gpuInfo) {
   clearGpuEnv(targetEnv);
-  const applied = buildGpuEnv(platform, linuxGpu);
+  const applied = buildGpuEnv(platform, gpuInfo);
   Object.assign(targetEnv, applied);
   return applied;
 }

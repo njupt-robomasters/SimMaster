@@ -106,6 +106,52 @@ function formatGpuAdapterInfo(info?: GpuAdapterInfoLike | null): string | null {
   return label && label.trim().length > 0 ? label.trim() : null;
 }
 
+const GL_BYTE = 0x1400;
+const GL_UNSIGNED_BYTE = 0x1401;
+const GL_SHORT = 0x1402;
+const GL_UNSIGNED_SHORT = 0x1403;
+const patchedWebGlContexts = new WeakSet<object>();
+
+/**
+ * Many GPU architectures and graphics backends lack native 3-component 8-bit and
+ * 16-bit integer vertex formats (`*x3`), forcing drivers to perform per-draw CPU
+ * vertex translation on quantized geometry. Three.js WebGPU already promotes
+ * `itemSize === 3` integer buffers to `*x4`, whereas WebGL2 passes `size = 3`.
+ * Whenever a 4-component fetch fits strictly within the vertex stride
+ * (`offset + 4 * elemBytes <= stride`), promote `size = 3` to `size = 4` so
+ * WebGL2 fetches 4-lane hardware formats directly with zero extra VRAM; per the
+ * WebGL2/GLES3 spec, `vec3` vertex inputs ignore the 4th lane.
+ */
+export function patchWebGl2PackedVec3VertexFormat(
+  gl: Pick<WebGL2RenderingContext, 'vertexAttribPointer'> | null | undefined,
+): void {
+  if (!gl || typeof gl.vertexAttribPointer !== 'function' || patchedWebGlContexts.has(gl)) return;
+  const original = gl.vertexAttribPointer;
+  patchedWebGlContexts.add(gl);
+  gl.vertexAttribPointer = function patchedVertexAttribPointer(
+    index: number,
+    size: number,
+    type: number,
+    normalized: boolean,
+    stride: number,
+    offset: number,
+  ): void {
+    let effectiveSize = size;
+    if (size === 3 && stride > 0 && offset >= 0) {
+      const elemBytes =
+        type === GL_SHORT || type === GL_UNSIGNED_SHORT
+          ? 2
+          : type === GL_BYTE || type === GL_UNSIGNED_BYTE
+            ? 1
+            : 0;
+      if (elemBytes > 0 && offset + 4 * elemBytes <= stride) {
+        effectiveSize = 4;
+      }
+    }
+    original.call(this, index, effectiveSize, type, normalized, stride, offset);
+  };
+}
+
 function detectWebGlGpuName(renderer: THREE.WebGLRenderer): string {
   try {
     const gl = renderer.getContext();
@@ -248,6 +294,7 @@ export class ThreeDevice {
     });
 
     cancelWebGlRelease(canvas);
+    patchWebGl2PackedVec3VertexFormat(glRenderer.getContext?.() as WebGL2RenderingContext | undefined);
     glRenderer.outputColorSpace = THREE.SRGBColorSpace;
     glRenderer.toneMapping = THREE.ACESFilmicToneMapping;
     glRenderer.toneMappingExposure = computeImagingExposure(quality.mainImaging);

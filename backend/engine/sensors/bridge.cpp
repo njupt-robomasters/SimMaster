@@ -101,8 +101,8 @@ void Sensors::syncLidar() {
             settings["mid360UdpEnabled"] = true;
             atomicWrite(file,settings.dump(2));
         }
+        lidarError.clear();
     }
-    lidarError.clear();
     lidar->setNoise(field(settings,"lidarNoiseMm",0.));
 }
 Json Sensors::status() { std::lock_guard guard(gate); return snapshot; }
@@ -129,7 +129,7 @@ void Sensors::removeSerials() {
     rates.clear();
     if (!buses.empty()) mounts.detachMany(buses);
 }
-void Sensors::reconcile(const Channels &next, string &failure) {
+bool Sensors::reconcile(const Channels &next, string &failure) {
     auto record = [&](const std::exception &e) {
         auto message = trim(e.what());
         if (message.empty()) message = "USB/IP mount failed";
@@ -190,6 +190,7 @@ void Sensors::reconcile(const Channels &next, string &failure) {
     channels = next;
     const bool needVideo = enabled && !video;
     const bool needSerial = !toAttach.empty();
+    const bool attempted = needVideo || needSerial;
     if (needVideo || needSerial) {
         try {
             ensureWsl();
@@ -201,7 +202,7 @@ void Sensors::reconcile(const Channels &next, string &failure) {
                 if (needSerial) cdc = false;
             }
             if (!video && serials.empty()) usb.reset();
-            return;
+            return true;
         }
     }
     if (needVideo) {
@@ -245,6 +246,7 @@ void Sensors::reconcile(const Channels &next, string &failure) {
         }
     }
     if (!video && serials.empty() && !enabled && !(cdc && !channels.empty())) usb.reset();
+    return attempted;
 }
 Json Sensors::describe() {
     auto live = camera.settings(&revision);
@@ -361,12 +363,13 @@ void Sensors::loop(std::stop_token stop) {
         bool changed = rebound || channels != next;
         bool due = Clock::now() >= nextStatus;
         if (cmd.type.empty() && !changed && !due && revision == current) continue;
-        const bool touchesLidar = cmd.type == "sensors.configure" &&
+        const bool configuring = cmd.type == "sensors.configure" && cmd.payload.is_object() && !cmd.payload.empty();
+        const bool touchesLidar = configuring &&
             (cmd.payload.contains("mid360SourceHost") || cmd.payload.contains("mid360TargetHost") ||
              cmd.payload.contains("mid360TargetPort") || cmd.payload.contains("mid360UdpEnabled") ||
              cmd.payload.contains("lidarNoiseMm"));
         try {
-            if (!cmd.type.empty()) error.clear();
+            if (configuring) error.clear();
             if (touchesLidar) lidarError.clear();
             if (cmd.type == "sensors.wslList") list();
             if (cmd.type == "sensors.configure") {
@@ -381,7 +384,7 @@ void Sensors::loop(std::stop_token stop) {
                 string failure;
                 if (rebound && lidar) stopLidarWorker();
                 if (!lidarEnabled && (lidar || routeOpen)) stopLidar();
-                reconcile(next,failure);
+                const bool usbAttempted = reconcile(next,failure);
                 try {
                     syncLidar();
                 } catch (const std::exception &e) {
@@ -401,7 +404,7 @@ void Sensors::loop(std::stop_token stop) {
                 if (!failure.empty()) {
                     error = std::move(failure);
                     nextRetry = Clock::now()+3s;
-                } else {
+                } else if (usbAttempted) {
                     error.clear();
                 }
             }

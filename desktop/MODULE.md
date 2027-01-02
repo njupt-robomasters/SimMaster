@@ -11,7 +11,8 @@
 - `src/pose-shm-bridge.cjs` 通过 koffi 只读映射本机 MCU 位姿，复制前后验序，再由 preload 同步返回标量。
 - `src/shm-bridge.cjs` 通过 `koffi` 只读映射共享帧内存并管理 V8 缓冲区。`src/shm-frame.cjs` 解析和校验 v2 `SMFB` 帧头、选择双缓冲槽并整理像素行。
 - `src/config.cjs`：CLI 参数解析（`--config-dir`/`--log-dir`/`--url`/`--no-engine`）、`simmaster://` 深链解析、GPU 开关/环境变量构建与配置原子持久化。
-- `src/linux-gpu.cjs` 核对 DRM 设备、驱动和 PCI 地址。Linux 仅在确认双卡时为 Chromium 启用 PRIME。引擎子进程不继承壳的显卡覆盖。
+- `src/linux-gpu.cjs` 核对原生 Linux DRM 设备、驱动与 PCI 地址；仅在确认双卡时为 Chromium 启用 PRIME，并提供无 `NoNewPrivs` 重启。
+- `src/platform/index.cjs` 与 `src/platform/wsl/gpu.cjs` 提供统一平台 GPU 策略门面与 WSL 独立平台层；WSLg 下经 `/dev/dxg` + `libdxcore.so` 枚举硬件适配器，注入 `GALLIUM_THREAD=0`、双卡独显 `MESA_D3D12_DEFAULT_ADAPTER_NAME` 与 X11 ANGLE `gl-egl` 开关。引擎子进程不继承壳的显卡覆盖。
 - `src/gpu-health.cjs` 记录图形状态与进程退出。WebGPU 首帧前同步落盘，正常提交或取消后清除标记。异常恢复使用 WebGL2，手动选择 WebGPU 可重试。
 - `src/logger.cjs`：桌面壳滚动日志（对齐 `YYYY-MM-DD HH:mm:ss.SSS LEVEL [DESKTOP]` 格式，单文件 2 MB 轮转，默认 7 天 / 10 MB 自动清理）。
 - `src/desktop-updates.cjs` 协调更新状态、下载进度、手动下载与退房后重启。`src/updater.cjs` 提供更新 API，管理安装目录、暂存与清理。

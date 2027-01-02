@@ -2,9 +2,12 @@
 
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
+const { EventEmitter } = require('node:events');
 const fs = require('node:fs');
+const { createRequire } = require('node:module');
 const os = require('node:os');
 const path = require('node:path');
+const vm = require('node:vm');
 const { execFileSync } = require('node:child_process');
 const {
   MANAGED_GPU_ENV_KEYS, buildGpuEnv, applyGpuEnv, engineEnvironment,
@@ -219,6 +222,83 @@ test('the engine child process never inherits desktop GPU overrides', t => {
   assert.equal(env.__GLX_VENDOR_LIBRARY_NAME, 'nvidia');
   applyGpuEnv(env, 'linux');
   assert.equal(env.__GLX_VENDOR_LIBRARY_NAME, undefined);
+});
+
+test('main.cjs guards stdout/stderr EPIPE, wires generic platform GPU switches/warnings, and handles headless re-exec', t => {
+  const mainPath = path.join(__dirname, '..', 'src', 'main.cjs');
+  const mainSrc = fs.readFileSync(mainPath, 'utf8');
+  const load = createRequire(mainPath);
+  assert.match(mainSrc, /resolvePlatformGpu\(\{\s*platform:\s*process\.platform,\s*graphicsFlags\s*\}\)/);
+  assert.match(mainSrc, /GPU startup[\s\S]{0,160}gpuSwitches/);
+  assert.match(mainSrc, /removeSwitch\('remote-debugging-port'\)[\s\S]{0,240}disableHardwareAcceleration/);
+  assert.match(mainSrc, /child\.exitCode === null && child\.signalCode === null/);
+
+  const broken = () => Object.assign(new EventEmitter(), { write() { throw Object.assign(new Error('epipe'), { code: 'EPIPE' }); } });
+  function bootMain({ extraArgs = [], hasSwitch = () => false, gpu, spawnImpl }) {
+    const dir = tempDir(t);
+    const switches = new Map(), removed = [];
+    const [stdout, stderr] = [broken(), broken()];
+    let hwDisabled = 0, lockReleased = 0, exitCode = null;
+    const host = Object.assign(new EventEmitter(), {
+      argv: ['SimMaster', ...extraArgs, '--config-dir', dir], env: { DISPLAY: ':0' }, platform: 'linux',
+      execPath: path.join(dir, 'SimMaster'), stdout, stderr,
+    });
+    const app = Object.assign(new EventEmitter(), {
+      isPackaged: false, getVersion: () => '0.1.0', setPath() {}, getPath: () => dir, setAppLogsPath() {},
+      requestSingleInstanceLock: () => true, releaseSingleInstanceLock: () => { lockReleased++; },
+      disableHardwareAcceleration: () => { hwDisabled++; }, exit: code => { exitCode = code; },
+      whenReady: () => new Promise(() => {}),
+      commandLine: { appendSwitch: (...a) => switches.set(a[0], a.length > 1 ? a[1] : null), removeSwitch: k => removed.push(k), getSwitchValue: () => '', hasSwitch },
+    });
+    vm.runInNewContext(mainSrc, {
+      __dirname: path.dirname(mainPath), process: host, setTimeout, clearTimeout, setImmediate,
+      require(id) {
+        if (id === 'electron') return { app, BrowserWindow: class {}, ipcMain: new EventEmitter(), session: {}, shell: {} };
+        if (id === 'node:child_process' && spawnImpl) return { ...load(id), spawn: spawnImpl };
+        if (id === './platform/index.cjs') return { ...load(id), resolvePlatformGpu: () => gpu };
+        return load(id);
+      },
+    }, { filename: mainPath });
+    return { dir, host, stdout, stderr, switches, removed, state: () => ({ hwDisabled, lockReleased, exitCode }) };
+  }
+
+  const normal = bootMain({
+    hasSwitch: k => k === 'no-zygote',
+    gpu: {
+      platform: 'linux', env: { __NV_PRIME_RENDER_OFFLOAD: '1' },
+      switches: [['use-gl', 'angle'], ['use-angle', 'gl-egl'], ['disable-gpu-compositing']],
+      warnings: ['Ignoring invalid GPU override; falling back to default adapter.'],
+      probe: { session: 'x11', ozoneBackend: 'x11' },
+    },
+  });
+  assert.equal(normal.switches.get('use-gl'), 'angle');
+  assert.equal(normal.switches.get('use-angle'), 'gl-egl');
+  assert.equal(normal.switches.get('disable-gpu-compositing'), null);
+  assert.equal(normal.host.env.__NV_PRIME_RENDER_OFFLOAD, '1');
+  normal.stdout.emit('error', Object.assign(new Error('epipe'), { code: 'EPIPE' }));
+  normal.stderr.emit('error', Object.assign(new Error('destroyed'), { code: 'ERR_STREAM_DESTROYED' }));
+  assert.match(fs.readFileSync(path.join(normal.dir, 'logs', 'desktop.log'), 'utf8'), /WARN.*Ignoring invalid GPU override/);
+
+  const spawnCalls = [];
+  const fakeChild = Object.assign(new EventEmitter(), {
+    exitCode: null, signalCode: null, killed: [], kill(sig) { this.killed.push(sig); },
+  });
+  const reexec = bootMain({
+    extraArgs: ['--headless=new'],
+    gpu: { platform: 'linux', env: { __NV_PRIME_RENDER_OFFLOAD: '1' }, switches: [['use-gl', 'angle']], warnings: [], probe: { session: 'x11' } },
+    spawnImpl: (cmd, args, opts) => { spawnCalls.push({ cmd, args, opts }); return fakeChild; },
+  });
+  assert.equal(reexec.state().lockReleased, 1);
+  assert.equal(reexec.state().hwDisabled, 1);
+  assert.deepEqual(reexec.removed, ['remote-debugging-port', 'remote-debugging-pipe', 'remote-debugging-address']);
+  assert.equal(reexec.switches.has('use-gl'), false);
+  assert.equal(spawnCalls.length, 1);
+  assert.equal(spawnCalls[0].opts.stdio, 'inherit');
+  assert.equal(spawnCalls[0].opts.env[LINUX_GPU_REEXEC_ENV], '1');
+  reexec.host.emit('SIGTERM');
+  assert.deepEqual(fakeChild.killed, ['SIGTERM']);
+  fakeChild.emit('exit', 0, null);
+  assert.equal(reexec.state().exitCode, 0);
 });
 
 function monitor(t) {

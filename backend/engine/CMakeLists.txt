@@ -61,9 +61,15 @@ else()
     find_package(OpenSSL REQUIRED COMPONENTS Crypto)
     target_link_libraries(platform PUBLIC OpenSSL::Crypto)
 endif()
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    target_sources(platform PRIVATE platform/elevation_linux.cpp platform/wsl/elevation.cpp)
+endif()
 
 add_library(usbip STATIC sensors/usbip_cli.cpp sensors/usbip_protocol.cpp sensors/usbip_state.cpp
     sensors/usbip_nodes.cpp sensors/usbip_linux.cpp sensors/usbip_wsl.cpp)
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    target_sources(usbip PRIVATE sensors/usbip_session_linux.cpp)
+endif()
 target_link_libraries(usbip PUBLIC platform)
 target_precompile_headers(usbip PRIVATE core/base.hpp)
 
@@ -151,6 +157,9 @@ if(BUILD_TESTING)
     add_executable(usbip_test tests/usbip_test.cpp)
     target_link_libraries(usbip_test PRIVATE usbip)
     add_test(NAME engine_usbip COMMAND usbip_test)
+    add_executable(usbip_session_test tests/usbip_session_test.cpp)
+    target_link_libraries(usbip_session_test PRIVATE usbip)
+    add_test(NAME engine_usbip_session COMMAND usbip_session_test)
     add_executable(doctor_test tests/doctor.cpp)
     target_link_libraries(doctor_test PRIVATE peripherals)
     add_test(NAME engine_doctor COMMAND doctor_test)
@@ -159,7 +168,7 @@ if(BUILD_TESTING)
     add_test(NAME engine_mcu_devices COMMAND mcu_devices_test "${CMAKE_CURRENT_SOURCE_DIR}/../../assets/robots")
     add_custom_target(engine_tests ALL
         COMMAND "${CMAKE_CTEST_COMMAND}" --output-on-failure --no-tests=error -R "^engine_" -C "$<CONFIG>"
-        DEPENDS usbip_test doctor_test mcu_devices_test
+        DEPENDS usbip_test usbip_session_test doctor_test mcu_devices_test
         WORKING_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}"
         VERBATIM USES_TERMINAL)
 endif()

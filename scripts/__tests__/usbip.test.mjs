@@ -1,11 +1,15 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import path from 'node:path';
 import { test } from 'node:test';
+import { setTimeout as delay } from 'node:timers/promises';
+import { startEngine } from '../engine-contract.mjs';
 
 const source = name => readFileSync(new URL('../../backend/engine/sensors/' + name, import.meta.url), 'utf8');
 const scripts = source('usbip_wsl_scripts.hpp');
 const binary = process.env.SIMMASTER_ENGINE_CLI_BIN;
+const scratch = process.env.SIMMASTER_ENGINE_CLI_TMP ?? path.resolve(import.meta.dirname, '../../tmp/usbip-test');
 const noShell = process.platform === 'win32' && 'POSIX shell suite runs on Linux and macOS';
 const shells = ['/bin/sh', '/bin/dash'].filter(existsSync);
 
@@ -96,4 +100,47 @@ test('engine usbip command dispatches before server startup and rejects invalid 
   const result = JSON.parse(invalid.stdout);
   assert.equal(result.ok, false);
   assert.match(result.error, /65535/);
+});
+
+const canTestLinuxElevation = Boolean(binary) && process.platform === 'linux' &&
+  typeof process.getuid === 'function' && process.getuid() !== 0 &&
+  existsSync('/usr/bin/pkexec') && existsSync('/usr/bin/setpriv');
+
+test('Linux USB/IP elevation surfaces stderr and keeps lastError across healthy MID-360 ticks', {
+  skip: !canTestLinuxElevation && 'Requires staged Linux engine binary, pkexec, and setpriv as non-root',
+}, async t => {
+  mkdirSync(scratch, { recursive: true });
+  const work = mkdtempSync(path.join(scratch, 'linux-last-error-'));
+  t.after(() => rmSync(work, { recursive: true, force: true }));
+  const env = { ...process.env, DISPLAY: process.env.DISPLAY || ':99' };
+  delete env.WSL_INTEROP;
+  delete env.WSL_DISTRO_NAME;
+  const engine = await startEngine(binary, work, ['--ephemeral-sensors'], 180000, {
+    command: '/usr/bin/setpriv',
+    prefixArgs: ['--no-new-privs', '--'],
+    env,
+  });
+  try {
+    const client = await engine.connect(await engine.session(), 'linux-last-error');
+    await client.call('engine.hello', client.hello, 'engine.welcome');
+    const combined = await client.call('sensors.configure', { enabled: true, mid360UdpEnabled: true }, 'sensors.status');
+    assert.equal(combined.enabled, false);
+    assert.equal(combined.mid360UdpEnabled, true);
+    assert.match(combined.lastError ?? '', /USB\/IP (?:授权取消或)?助手已退出/);
+    assert.match(combined.lastError ?? '', /pkexec must be setuid root/);
+
+    client.inbox.length = 0;
+    await delay(3400);
+    const clearedPush = client.inbox.find(m => m.type === 'sensors.status' && m.payload?.lastError === null);
+    assert.equal(clearedPush, undefined, 'Healthy MID-360 reconcile must not clear USB/IP lastError');
+
+    const polled = await client.call('sensors.configure', {}, 'sensors.status');
+    assert.equal(polled.lastError, combined.lastError, 'Read-only status query must preserve lastError');
+
+    const reset = await client.call('sensors.configure', { mid360UdpEnabled: false }, 'sensors.status');
+    assert.equal(reset.mid360UdpEnabled, false);
+    assert.equal(reset.lastError, null, 'Explicit reconfiguration should clear stale lastError');
+  } finally {
+    await engine.stop();
+  }
 });

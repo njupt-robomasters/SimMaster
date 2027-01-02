@@ -156,7 +156,7 @@ export async function prewarmScene(view: ScenePreparation, options: ScenePrewarm
       try {
         if (sliced && gpu) {
           await compileScenePass(view, size, gpu, size.pixelRatio(quality()), stale, inBatch);
-        } else if (options.yieldForBudget && !isWebGpu) {
+        } else if (!isWebGpu) {
           await compileWebGlBatch(view, batch, inBatch, uploaded, nextBatch);
         } else {
           await inBatch(() => gpuPass

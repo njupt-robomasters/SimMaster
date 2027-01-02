@@ -247,13 +247,16 @@ async function verifyLinuxSensorIsolation(binary, work) {
   if (process.platform !== 'linux' || typeof process.getuid !== 'function' || process.getuid() === 0 ||
       !existsSync('/usr/bin/pkexec')) return;
   const isolatedWork = mkdtempSync(path.join(work, 'linux-sensors-'));
-  // Force PR_SET_NO_NEW_PRIVS=1 on this test engine only so /usr/bin/pkexec fails deterministically
-  // without prompting or mutating host vhci_hcd state.
+  // Force PR_SET_NO_NEW_PRIVS=1 on this test engine only so native Linux /usr/bin/pkexec fails
+  // deterministically without prompting, mutating host vhci_hcd state, or elevating via WSL interop.
   const helperExitPattern = /USB\/IP (?:授权取消或)?助手已退出/;
+  const isolatedEnv = { ...process.env, DISPLAY: process.env.DISPLAY || ':99' };
+  delete isolatedEnv.WSL_INTEROP;
+  delete isolatedEnv.WSL_DISTRO_NAME;
   const engine = await startEngine(binary, isolatedWork, ['--ephemeral-sensors'], 180000, {
     command: '/usr/bin/setpriv',
     prefixArgs: ['--no-new-privs', '--'],
-    env: { ...process.env, DISPLAY: process.env.DISPLAY || ':99' },
+    env: isolatedEnv,
   });
   try {
     const client = await engine.connect(await engine.session(), 'linux-sensors');
