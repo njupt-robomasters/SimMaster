@@ -55,7 +55,7 @@ PanelState initStandalonePanelState(const CliArgs &cli, platform::GraphicsContex
         state.rays.ao = cli.rtAoSamples;
         state.rayCustom = true;
     }
-    if (!cli.venueId.empty()) state.venueId = cli.venueId;
+    state.venueId = cli.venueId;
     state.view = cli.view;
     state.camera = cli.camera;
     state.details = (cli.detailPanel == 1);
@@ -421,7 +421,7 @@ int runStandaloneHeadless(const CliArgs &cli, const fs::path &assetsRoot) {
     }
 
     for (int f = 0; f < 4; ++f) {
-        CameraProfile prof{0, 2.f, cli.venueId.empty() ? DefaultVenue : cli.venueId, rays, imaging, true};
+        CameraProfile prof{0, 2.f, cli.venueId, rays, imaging, true};
         auto rtv = targets.color->GetDefaultView(TEXTURE_VIEW_RENDER_TARGET);
         auto dsv = targets.depth->GetDefaultView(TEXTURE_VIEW_DEPTH_STENCIL);
         scene->draw(rtv, dsv, w, h, camera, view, prof, props);
@@ -489,6 +489,7 @@ int main(int argc, char **argv) {
         if (cli.hostPort > 0) {
             code = runHosted(cli, assetsRoot);
         } else {
+            cli.venueId = standaloneVenue(cli.venueId, hostCfg.renderSettings);
 #if RENDER_STANDALONE_UI
             const auto schema = RenderOptionsSchema::loadOrDefault(assetsRoot);
             code = (cli.headless || !cli.capturePath.empty())

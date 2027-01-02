@@ -239,7 +239,6 @@ void PanelState::applyJson(const json::Value &obj, bool hwRtSupported) {
         targetFps = (raw == 30 || raw == 60 || raw == 120) ? raw : 60;
     }
     if (auto *v = obj.find("vsync")) vsync = v->asBool(vsync);
-    if (auto *v = obj.find("venue"); v && validAssetId(v->asString())) venueId = canonicalVenue(v->asString());
     if (auto *v = obj.find("view")) view = std::clamp(v->asInt(view), 1, 7);
 
     // Quality preset first, then fine overrides.

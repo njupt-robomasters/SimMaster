@@ -151,8 +151,14 @@ int main(int argc, char **argv) try {
     check(!Imaging::preset(2).bloom, "Industrial preset must disable bloom");
     check(main.venueId == render::DefaultVenue && settings.sensor.venueId == main.venueId,
           "Both views should default to the competition venue");
+    const render::json::Value noHall = Object{{"venue", "none"}};
+    check(render::standaloneVenue("", noHall) == "none" &&
+          render::standaloneVenue(render::DefaultVenue, noHall) == render::DefaultVenue,
+          "Standalone capture must use the saved venue unless --venue overrides it");
     auto change = cfg;
     for (auto alias : {"basic_studio", "classic_studio", "default_studio", "stadium"}) {
+        check(render::standaloneVenue("", Object{{"venue", alias}}) == render::DefaultVenue,
+              "Legacy standalone venue not migrated");
         change["venueId"] = alias;
         settings.apply(change, {true, false});
         check(main.venueId == render::DefaultVenue && settings.sensor.venueId == main.venueId,

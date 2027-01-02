@@ -34,7 +34,7 @@ int headless(const CliArgs &cli, const fs::path &root, IHostedRenderer &driver) 
     SessionSettings settings;
     auto &p = settings.primary;
     p.quality = Quality::preset(cli.tier);
-    if (!cli.venueId.empty()) p.venueId = cli.venueId;
+    p.venueId = cli.venueId;
     p.requestedRt = cli.rt < 0 ? 2 : cli.rt;
     p.apply(driver.capabilities());
     driver.configure(settings);
@@ -79,6 +79,8 @@ int main(int argc, char **argv) {
                 std::cerr << "Metal supports --host-port, --headless and --capture <file.png>.\n";
                 code = 2;
             } else {
+                const auto config = readHostSettingsReadOnly(args.configDir, dir);
+                args.venueId = standaloneVenue(args.venueId, config.renderSettings);
                 code = headless(args, assets, *driver);
             }
             logger().shutdown();

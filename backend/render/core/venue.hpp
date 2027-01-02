@@ -12,6 +12,13 @@ inline constexpr std::string_view canonicalVenue(std::string_view id) {
     return id;
 }
 
+inline std::string standaloneVenue(const std::string &cliVenue, const json::Value &renderSettings) {
+    if (!cliVenue.empty()) return cliVenue;
+    const auto *saved = renderSettings.find("venue");
+    if (!saved || !validAssetId(saved->asString())) return DefaultVenue;
+    return std::string(canonicalVenue(saved->asString()));
+}
+
 inline std::string_view effectiveVenue(std::string_view arenaId, std::string_view venueId) {
     return arenaId == "lab_flat" ? std::string_view(NoVenue) : canonicalVenue(venueId);
 }
